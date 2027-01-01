@@ -191,7 +191,7 @@ class PdfJsUpdater {
         }
         const rewrite = (code) => code
             // Verweise zwischen den pdf.js-Dateien (Viewer, Bibliothek, Worker, Sandbox, Debugger)
-            .replace(/((?:\.\.\/build\/|\.\/)?(?:pdf|pdf\.worker|pdf\.sandbox|viewer|debugger))\.mjs(?=["'`])/g, '$1.js')
+            .replace(/((?:\.\.\/build\/|\.\/)?(?:pdf|pdf\.worker|pdf\.sandbox|pdf\.renderer|viewer|debugger))\.mjs(?=["'`])/g, '$1.js')
             .replace(/sourceMappingURL=([\w.-]+)\.mjs\.map/g, 'sourceMappingURL=$1.js.map');
         for (const dir of ['build', 'web']) {
             const dirPath = path.join(ASSETS_TARGET, dir);

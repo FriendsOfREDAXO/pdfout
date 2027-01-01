@@ -13,7 +13,7 @@
     "node": ">=14.0.0"
   },
   "pdfjs": {
-    "currentVersion": "6.4.299",
+    "currentVersion": "6.5.438",
     "source": "github-releases",
     "excludeComponents": [
       "cmaps",

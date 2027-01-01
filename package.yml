@@ -1,6 +1,6 @@
 package: pdfout
-version: '11.2.0'
-pdfjs: '6.4.299'
+version: '11.2.1'
+pdfjs: '6.5.438'
 author: Friends Of REDAXO
 supportpage: https://github.com/FriendsOfREDAXO/pdfout
 requires:
