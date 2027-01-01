@@ -1,5 +1,11 @@
 # Changelog
 
+## 11.2.1 – 01.01.2027
+
+- PDF.js 6.5.438 (Legacy-Build)
+- Update-Skript übernimmt auch das neue Modul `pdf.renderer` als `.js`
+- GitHub-Workflow zum Veröffentlichen läuft mit minimalen Rechten
+
 ## 11.2.0 – 01.01.2027
 
 - Sicherheitsverbesserungen in der Zertifikatsverwaltung: Eingaben werden strenger geprüft, alle Aktionen der Seite sind CSRF-geschützt
