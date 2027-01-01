@@ -1,5 +1,14 @@
 # Changelog
 
+## 11.2.0 – 01.01.2027
+
+- Sicherheitsverbesserungen in der Zertifikatsverwaltung: Eingaben werden strenger geprüft, alle Aktionen der Seite sind CSRF-geschützt
+- Test- und Standard-Zertifikate werden jetzt direkt mit der PHP-Erweiterung openssl erzeugt; das Programm `openssl` auf dem Server wird dafür nicht mehr benötigt
+- „Standard erstellen“ übernimmt das Passwort des neuen Standard-Zertifikats in die Einstellungen, Signieren und Demos funktionieren danach sofort
+- Seite *Einstellungen → Toolbar* ist CSRF-geschützt
+- Neu: `Certificate::createSelfSigned()` erzeugt ein selbstsigniertes Test-Zertifikat
+- Abhängigkeiten aktualisiert: tc-lib-pdf 8.94.0 (mit Unterpaketen), masterminds/html5 2.15.1
+
 ## 11.1.2 – 28.10.2026
 
 - Mindestversion ist jetzt **PHP 8.2** (bisher 8.4); mehr verlangen auch die Abhängigkeiten nicht

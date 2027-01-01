@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Compaction.php
  *
- * @since       2026-09-02
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -23,7 +22,6 @@ namespace Com\Tecnick\Barcode\Type\Square\HanXin;
  *
  * Data analysis and information bit stream of the HanXin Barcode type class
  *
- * @since       2026-09-02
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -263,6 +261,7 @@ abstract class Compaction
         $modes = $this->getRunModes($runs);
         $segments = [];
         $open = -1;
+        /** @var list<array{int, string}> $current */
         $current = [];
         foreach ($runs as $idx => $run) {
             $mode = $modes[$idx] ?? self::UNIT_BYTE;
@@ -297,6 +296,7 @@ abstract class Compaction
     {
         $runs = [];
         $open = -1;
+        /** @var list<array{int, string}> $current */
         $current = [];
         foreach ($units as $unit) {
             $class = $this->getRunClass($unit[0]);

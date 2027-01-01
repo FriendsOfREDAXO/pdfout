@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Convert.php
  *
- * @since       2015-02-21
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -27,7 +26,6 @@ use Com\Tecnick\Color\Model\Rgb as Color;
  *
  * Barcode Convert class
  *
- * @since       2015-02-21
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -194,7 +192,7 @@ abstract class Convert
     protected function getRawCodeRows(string $data): array
     {
         $search = [
-            '/[\s]*/s', // remove spaces and newlines
+            '/[\t\n\x0B\f\r ]*/s', // remove spaces and newlines
             '/^[\[,]+/', // remove leading brackets or commas
             '/[\],]+$/', // remove trailing brackets or commas
             '/[\]][\[]/', // convert bracket-separated rows to comma-separated
@@ -312,7 +310,7 @@ abstract class Convert
         $bitval = '1';
         $len = \strlen($hex);
         for ($pos = $len - 1; $pos >= 0; --$pos) {
-            $dec = $this->addNumeric($dec, $this->mulNumeric((string) \hexdec($hex[$pos]), $bitval));
+            $dec = $this->addNumeric($dec, $this->mulNumeric((string) (int) \hexdec($hex[$pos]), $bitval));
             $bitval = $this->mulNumeric($bitval, '16');
         }
 
@@ -362,6 +360,7 @@ abstract class Convert
             return [];
         }
 
+        /** @var array<int, array<int, string>> $cols */
         $cols = \array_map(null, ...$grid);
         $bars = [];
         foreach ($cols as $posx => $col) {

@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Geometry.php
  *
- * @since       2026-09-02
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -27,7 +26,6 @@ namespace Com\Tecnick\Barcode\Type\Square\HanXin;
  * for a module of a function information area and null for a module of the
  * encoding region.
  *
- * @since       2026-09-02
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -79,7 +77,7 @@ class Geometry
         $this->setInfoAreas();
         $alignment = Data::ALIGNMENT[$version] ?? [];
         if ($alignment !== []) {
-            $this->setAlignment($alignment[0] ?? 0, $alignment[1] ?? 0, $alignment[2] ?? 0);
+            $this->setAlignment($alignment[0], $alignment[1], $alignment[2]);
         }
     }
 
@@ -352,8 +350,8 @@ class Geometry
         $points = [];
         $bounds = [$ends[0] ?? [0, 0], $ends[\count($ends) - 1] ?? [0, 0]];
         foreach ($bounds as $point) {
-            $row = $point[0] ?? 0;
-            $col = $point[1] ?? 0;
+            $row = $point[0];
+            $col = $point[1];
             if ($row === 0 || $row === $edge || $col === 0 || $col === $edge) {
                 $points[] = [$row, $col];
             }

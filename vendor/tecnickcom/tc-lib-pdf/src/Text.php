@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Text.php
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -19,8 +18,13 @@ declare(strict_types=1);
 namespace Com\Tecnick\Pdf;
 
 use Com\Tecnick\Pdf\Exception as PdfException;
+use Com\Tecnick\Pdf\Font\Stack as ObjFont;
+use Com\Tecnick\Pdf\Page\Settings as PageSettings;
+use Com\Tecnick\Pdf\Shaping\ShapedContent;
+use Com\Tecnick\Pdf\Shaping\ShapedRun;
 use Com\Tecnick\Unicode\Bidi;
 use Com\Tecnick\Unicode\Data\Constant as UnicodeConstant;
+use Com\Tecnick\Unicode\Data\LineBreak;
 use Com\Tecnick\Unicode\Data\Type as UnicodeType;
 use Com\Tecnick\Unicode\Substitution;
 use Com\Tecnick\Unicode\TextDirection;
@@ -30,7 +34,6 @@ use Com\Tecnick\Unicode\TextDirection;
  *
  * Text PDF data
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -67,6 +70,56 @@ use Com\Tecnick\Unicode\TextDirection;
  *      }
  * @phpstan-type TextCellStylesInput TextCellStyles|TextCellStylesLegacy
  *
+ * @phpstan-type TTextCellStyle array{
+ *          'strokewidth': float,
+ *          'wordspacing': float,
+ *          'leading': float,
+ *          'rise': float,
+ *          'jlast': bool,
+ *          'fill': bool,
+ *          'stroke': bool,
+ *          'underline': bool,
+ *          'linethrough': bool,
+ *          'overline': bool,
+ *          'clip': bool,
+ *          'shadow': ?TextShadow,
+ *      }
+ *
+ * @phpstan-type TTextCellFlow array{
+ *          'pid': int,
+ *          'posx': float,
+ *          'posy': float,
+ *          'width': float,
+ *          'height': float,
+ *          'offset': float,
+ *          'linespace': float,
+ *          'valign': string,
+ *          'halign': string,
+ *          'cell': TCellDef,
+ *          'styles': array<int|string, StyleDataOpt>,
+ *          'drawcell': bool,
+ *          'ordarr': array<int, int>,
+ *          'dim': TTextDims,
+ *          'bidi': TBidiLevels,
+ *          'basertl': bool,
+ *          'prefit': bool,
+ *          'prefitwidth': float,
+ *          'prefitlines': array<int, TextLinePos>,
+ *          'fontprefix': string,
+ *          'ascent': float,
+ *          'fontheight': float,
+ *          'fontheightpts': float,
+ *      }
+ *
+ * @phpstan-type TTextLinesBBox array{
+ *          'has': bool,
+ *          'glyphs': bool,
+ *          'minx': float,
+ *          'miny': float,
+ *          'maxx': float,
+ *          'maxy': float,
+ *      }
+ *
  * @phpstan-type TextShadow array{
  *          'xoffset': float,
  *          'yoffset': float,
@@ -88,6 +141,16 @@ use Com\Tecnick\Unicode\TextDirection;
  * @phpstan-type TBidiLevels array{
  *          'level': array<int, int>,
  *          'pel': array<int, int>,
+ *      }
+ *
+ * @phpstan-type TPageAliasMark array{
+ *          'kind': string,
+ *          'mode': string,
+ *          'digits': array<int, string>,
+ *          'dwidth': array<int, float>,
+ *          'awidth': float,
+ *          'literal': string,
+ *          'aliases': array<int, int>,
  *      }
  *
  * @SuppressWarnings("PHPMD.DepthOfInheritance")
@@ -131,6 +194,128 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     protected const SYNTHETIC_ITALIC_ANGLE = 11.0;
 
     /**
+     * WORD JOINER code point.
+     */
+    protected const WORD_JOINER = 0x2060;
+
+    /**
+     * Page number aliases, keyed by kind: PN = page number, PT = total pages of the group.
+     *
+     * @var array<string, string>
+     */
+    protected const PAGE_ALIASES = [
+        'PN' => PageSettings::PAGE_NUM,
+        'PT' => PageSettings::PAGE_TOT,
+    ];
+
+    /**
+     * Start of the placeholder string operand written for a page number alias.
+     * The escaped strings never contain it: an unescaped '(' starts a string, and
+     * escapeString() never writes a backslash before '#'.
+     */
+    protected const PAGE_ALIAS_MARK = '(\\#A';
+
+    /**
+     * Pattern matching a page number alias placeholder and capturing its mark ID.
+     */
+    protected const PAGE_ALIAS_MARK_REGEX = '/\\(\\\\#A(\\d+)\\\\#\\)/';
+
+    /**
+     * Lowest code point with Line_Break class ID (see LineBreak::RANGES).
+     */
+    protected const FIRST_IDEOGRAPHIC_ORD = 0x1B5C;
+
+    /**
+     * Line_Break classes of the ideographic characters, which allow a line break before
+     * and after them.
+     *
+     * @var array<string, bool>
+     */
+    protected const IDEOGRAPHIC_CLASSES = [
+        'ID' => true,
+        'H2' => true,
+        'H3' => true,
+    ];
+
+    /**
+     * Line_Break classes that may not start a line: closing punctuation, exclamation and
+     * interrogation, infix separators, non-starters, small kana, inseparables and quotation marks.
+     *
+     * @var array<string, bool>
+     */
+    protected const NO_LINE_START_CLASSES = [
+        'CL' => true,
+        'CP' => true,
+        'EX' => true,
+        'IS' => true,
+        'NS' => true,
+        'CJ' => true,
+        'IN' => true,
+        'QU' => true,
+    ];
+
+    /**
+     * Line_Break classes that may not end a line: opening punctuation and quotation marks.
+     *
+     * @var array<string, bool>
+     */
+    protected const NO_LINE_END_CLASSES = [
+        'OP' => true,
+        'QU' => true,
+    ];
+
+    /**
+     * Joiners: ZERO WIDTH NON-JOINER and ZERO WIDTH JOINER.
+     *
+     * @var array<int, bool>
+     */
+    protected const JOINER_ORD = [
+        0x200C => true,
+        0x200D => true,
+    ];
+
+    /**
+     * Bidirectional types of the code points next to which no ideographic line break is
+     * added: spaces and separators, which already allow one, and combining marks.
+     *
+     * @var array<string, bool>
+     */
+    protected const NO_IDEOGRAPHIC_BREAK_TYPES = [
+        'WS' => true,
+        'S' => true,
+        'B' => true,
+        'NSM' => true,
+    ];
+
+    /**
+     * Hyphens after which a line may break when they join two letters: HYPHEN-MINUS
+     * (Line_Break HY), ARMENIAN HYPHEN, HYPHEN, FIGURE DASH and EN DASH (Line_Break BA).
+     * NON-BREAKING HYPHEN (U+2011) is not listed: it never allows a break.
+     *
+     * @var array<int, bool>
+     */
+    protected const HYPHEN_BREAK_ORD = [
+        0x002D => true, // HYPHEN-MINUS
+        0x058A => true, // ARMENIAN HYPHEN
+        0x2010 => true, // HYPHEN
+        0x2012 => true, // FIGURE DASH
+        0x2013 => true, // EN DASH
+    ];
+
+    /**
+     * Code points that are never rendered: SOFT HYPHEN (rendered as a hyphen only at the
+     * end of a line), ZERO WIDTH SPACE, WORD JOINER and ZERO WIDTH NO-BREAK SPACE.
+     *
+     * @var array<int, bool>
+     */
+    protected const INVISIBLE_ORD = [
+        0x00AD => true, // SOFT HYPHEN
+        0x200B => true, // ZERO WIDTH SPACE
+        0x2060 => true, // WORD JOINER
+        0xFEFF => true, // ZERO WIDTH NO-BREAK SPACE
+    ];
+
+    /**
      * Code points that never provide a line break opportunity:
      * Unicode Line_Break GL (glue) and WJ (word joiner).
      *
@@ -170,11 +355,54 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     ];
 
     /**
+     * Maximum number of entries of the string width cache.
+     */
+    protected const STRING_WIDTH_CACHE_SIZE = 512;
+
+    /**
      * The array of hyphenation patterns used for text processing.
      *
      * @var array<string, string> Array of hyphenation patterns.
      */
     protected array $hyphen_patterns = [];
+
+    /**
+     * Cache of the string widths in points, by font state, text options and text.
+     *
+     * @var array<string, float>
+     */
+    protected array $stringWidthCache = [];
+
+    /**
+     * Maximum number of entries of the prepared text cache.
+     */
+    protected const PREPARED_TEXT_CACHE_SIZE = 64;
+
+    /**
+     * Maximum total key length, in bytes, of the prepared text cache.
+     */
+    protected const PREPARED_TEXT_CACHE_BYTES = 16_384;
+
+    /**
+     * Results of prepareText(): cleaned text, codepoints, dimensions, base direction, Bidi
+     * levels and the warnings raised, indexed by getPreparedTextKey().
+     *
+     * @var array<string, array{string, array<int, int>, TTextDims, bool, TBidiLevels, list<string>}>
+     */
+    protected array $preparedText = [];
+
+    /**
+     * Total key length, in bytes, of the prepared text cache.
+     */
+    protected int $preparedTextBytes = 0;
+
+    /**
+     * Warning messages recorded since a capture started (see prepareText()), or null when
+     * no capture is active.
+     *
+     * @var ?list<string>
+     */
+    protected ?array $warningCapture = null;
 
     /**
      * Default value for $dim array.
@@ -211,6 +439,24 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     protected bool $autozerowidthbreaks = false;
 
     /**
+     * If true, ZERO-WIDTH-SPACE characters are added to the text at the line break
+     * opportunities around the ideographic characters (UAX #14).
+     */
+    protected bool $ideographicbreaks = true;
+
+    /**
+     * If true, ZERO-WIDTH-SPACE characters are added to the text after the hyphens
+     * that join two letters (UAX #14).
+     */
+    protected bool $hyphenbreaks = true;
+
+    /**
+     * If true, a word wider than the line is broken between two characters instead of
+     * overflowing the line.
+     */
+    protected bool $wordbreakfallback = true;
+
+    /**
      * Synthetic style rendering parameters, indexed by the style to synthesize.
      *
      * @var array<string, array{bold: bool, shear: float}>
@@ -236,9 +482,63 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     protected bool $textOffsetFromLeft = false;
 
     /**
+     * If true, outTextLines() shortens the first line at its right side by the offset for
+     * any base direction. Set by callers whose offset is a right-to-left cursor position.
+     */
+    protected bool $textOffsetFromRight = false;
+
+    /**
+     * Width (internal points) of the content that follows the last line of a centered
+     * or right-aligned text with more than one line, on the same line. outTextLines()
+     * aligns that last line together with it. Set by callers whose text is followed by
+     * other inline content.
+     */
+    protected float $textLastLineTrail = 0.0;
+
+    /**
      * Number of lines with glyphs written by outTextLines().
      */
     protected int $textGlyphLines = 0;
+
+    /**
+     * Bounding boxes of the lines with glyphs written by outTextLines(), in writing
+     * order; the width includes the word spacing. Recorded only when the list is not null.
+     *
+     * @var ?list<TBBox>
+     */
+    protected ?array $textLineBBoxes = null;
+
+    /**
+     * Word spacing in internal points that splitLines() adds to each space of a line
+     * when it fits the words on the line.
+     */
+    protected float $textSplitWordSpacing = 0.0;
+
+    /**
+     * Horizontal alignment of the text line being written, used to place the width
+     * difference between a page number alias and its value:
+     * L = none (the line gets shorter), C = half before the line, R = all before the line,
+     * J = after each alias.
+     */
+    protected string $textAliasAlign = 'L';
+
+    /**
+     * Page number alias marks, keyed by mark ID.
+     *
+     * Kinds: PN and PT (alias written in a text string, 'literal' holds its escaped
+     * codes), LINE (shift at the start of a line holding the 'aliases' marks), TEXT
+     * (marked-content /ActualText, 'literal' holds its UTF-8 text).
+     *
+     * @var array<int, TPageAliasMark>
+     */
+    protected array $pageAliasMarks = [];
+
+    /**
+     * Escaped character codes of the digits 0..9, keyed by font key.
+     *
+     * @var array<string, array<int, string>>
+     */
+    protected array $pageAliasDigits = [];
 
     /**
      * Returns the PDF code to render a text block inside a rectangular cell.
@@ -356,9 +656,6 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         $txt_pheight = $fit_state['txtheight'];
         $line_width_points = $fit_state['line_width_points'];
         $fontout_prefix = $fit_state['fontout_prefix'];
-        $restore_font = $fit_state['restore_font'];
-        $restore_font_output = $fit_state['restore_font_output'];
-        $fontout_restore = $fit_state['fontout_restore'];
         if ($height <= 0 || $width <= 0) {
             $cell_pheight = $this->cellMinHeight($txt_pheight, $valign, $cell);
         }
@@ -378,8 +675,6 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $txt_out = '';
         $result = '';
-        $fontout_suffix = '';
-
         try {
             $txt_out = $this->outTextLines(
                 $ordarr,
@@ -411,12 +706,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 $txt_out = $fontout_prefix . $txt_out;
             }
 
-            $this->cellbbox[] = [
-                'x' => $this->toUnit($cell_pntx),
-                'y' => $this->toYUnit($cell_pnty),
-                'w' => $this->toUnit($cell_pwidth),
-                'h' => $this->toUnit($cell_pheight),
-            ];
+            $this->pushTextCellBBox($cell_pntx, $cell_pnty, $cell_pwidth, $cell_pheight);
 
             if (!$drawcell) {
                 $result = $txt_out;
@@ -425,15 +715,11 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 $result = $cell_out . $txt_out;
             }
         } finally {
-            if ($restore_font) {
-                $this->font->popLastFont();
-                if ($restore_font_output) {
-                    $fontout_suffix = $fontout_restore;
-                    if ($fontout_suffix === '') {
-                        $fontout_suffix = $this->font->getOutCurrentFont();
-                    }
-                }
-            }
+            $fontout_suffix = $this->restoreTextCellFitFont(
+                $fit_state['restore_font'],
+                $fit_state['restore_font_output'],
+                $fit_state['fontout_restore'],
+            );
         }
 
         if ($fontout_suffix !== '') {
@@ -643,26 +929,15 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $halign = $this->rtl ? 'R' : 'L';
         }
 
-        $cstyles = $styles;
-        if ($cstyles === []) {
-            $cstyles = ['all' => $this->graph->getCurrentStyleArray()];
-        }
-        if ($drawcell && \count($cstyles) === 1 && isset($cstyles['all']) && $cstyles['all'] !== []) {
-            $cstyles[0] = $cstyles['all'];
-            $cstyles[1] = $cstyles['all'];
-            $cstyles[2] = $cstyles['all'];
-            $cstyles[3] = $cstyles['all'];
-        }
+        $cstyles = $this->getTextCellStyles($styles, $drawcell);
 
         $ordarr = [];
         $dim = self::DIM_DEFAULT;
         $baseRtl = false;
         $bidi = self::BIDI_NONE;
         $this->prepareText($txt, $ordarr, $dim, $forcedir, $baseRtl, $bidi);
-        $txt_pwidth = $dim['totwidth'];
 
-        $ocell = $this->adjustMinCellPadding($cstyles, $cell);
-        $cell = $ocell;
+        $cell = $this->adjustMinCellPadding($cstyles, $cell);
 
         $cell_pntw = $this->toPoints($width);
         $cell_pnth = $this->toPoints($height);
@@ -678,206 +953,59 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $this->toPoints($linespace),
             $bidi,
         );
-        $ordarr = $fit_state['ordarr'];
-        $bidi = $fit_state['bidi'];
-        $dim = $fit_state['dim'];
-        $txt_pwidth = $dim['totwidth'];
-        $fontout_prefix = $fit_state['fontout_prefix'];
-        $restore_font = $fit_state['restore_font'];
-        $restore_font_output = $fit_state['restore_font_output'];
-        $fontout_restore = $fit_state['fontout_restore'];
-        $line_width_points = $fit_state['line_width_points'];
-        $fit_lines = $fit_state['lines'];
-        $use_prefit_layout = $width > 0 && $height > 0;
 
         $curfont = $this->font->getCurrentFont();
-        $fontAscentVal = $curfont['ascent'];
-        $fontHeightVal = $curfont['height'];
-        $fontascent = $this->toUnit($fontAscentVal);
-        $fontheight = $this->toUnit($fontHeightVal);
+        $flow = [
+            'pid' => $pid,
+            'posx' => $posx,
+            'posy' => $posy,
+            'width' => $width,
+            'height' => $height,
+            'offset' => $offset,
+            'linespace' => $linespace,
+            'valign' => $valign,
+            'halign' => $halign,
+            'cell' => $cell,
+            'styles' => $cstyles,
+            'drawcell' => $drawcell,
+            'ordarr' => $fit_state['ordarr'],
+            'dim' => $fit_state['dim'],
+            'bidi' => $fit_state['bidi'],
+            'basertl' => $baseRtl,
+            'prefit' => $width > 0 && $height > 0,
+            'prefitwidth' => $fit_state['line_width_points'],
+            'prefitlines' => $fit_state['lines'],
+            'fontprefix' => $fit_state['fontout_prefix'],
+            'ascent' => $this->toUnit($curfont['ascent']),
+            'fontheight' => $this->toUnit($curfont['height']),
+            'fontheightpts' => $curfont['height'],
+        ];
+        $tstyle = [
+            'strokewidth' => $strokewidth,
+            'wordspacing' => $wordspacing,
+            'leading' => $leading,
+            'rise' => $rise,
+            'jlast' => $jlast,
+            'fill' => $fill,
+            'stroke' => $stroke,
+            'underline' => $underline,
+            'linethrough' => $linethrough,
+            'overline' => $overline,
+            'clip' => $clip,
+            'shadow' => $shadow,
+        ];
 
-        $region_max_lines = 1;
-        $num_blocks = 0;
-        $fontout_suffix = '';
-
-        // loop through the regions to fit all available text
         try {
-            while ($region_max_lines > 0) {
-                $region = $this->page->getRegion($pid);
-                $regionRy = $region['RY'];
-                $regionRx = $region['RX'];
-                $regionRh = $region['RH'];
-                $rposy = $posy + $regionRy;
-                $cell_pnty = $this->toYPoints($rposy) - $cell['margin']['T'];
-                $cell_posy = $this->toYUnit($cell_pnty);
-
-                $rposx = $posx + $regionRx;
-                $rpntx = $this->toPoints($rposx);
-
-                $cell_pwidth = $cell_pntw;
-                if ($width <= 0) {
-                    // cellMaxWidth() takes the horizontal offset within the region, so the
-                    // region RX is excluded. The width is capped by the remaining text
-                    // width ($dim['totwidth']) rather than the previous region's width.
-                    $cell_pwidth = \min(
-                        $this->cellMaxWidth($this->toPoints($posx), $cell),
-                        $this->cellMinWidth($dim['totwidth'], $halign, $cell),
-                    );
-                }
-
-                $txt_pwidth = $this->textMaxWidth($cell_pwidth, $cell);
-                $display_pwidth = $txt_pwidth;
-                if ($use_prefit_layout && $num_blocks === 0) {
-                    $display_pwidth = $line_width_points;
-                }
-                $line_width = $this->toUnit($display_pwidth);
-
-                $cell_pntx = $rpntx + $cell['margin']['L'];
-                $txt_pntx = $this->textHPosFromCell($cell_pntx, $cell_pwidth, $display_pwidth, $halign, $cell);
-                $line_posx = $this->toUnit($txt_pntx);
-
-                if ($use_prefit_layout && $num_blocks === 0) {
-                    $lines = $fit_lines;
-                } else {
-                    $lines = $this->splitLines($ordarr, $dim, $txt_pwidth, $this->toPoints($offset));
-                }
-                $numlines = \count($lines);
-
-                // The available vertical space is the region height minus the offset within the
-                // region (cell_posy is an absolute page position, so the region RY is removed).
-                $vspace = $this->textMaxHeight(
-                    $regionRh + $cell['margin']['B'] + $cell['padding']['B'] - ($cell_posy - $regionRy),
-                );
-                // Line pitch is the font height plus the extra line spacing.
-                // A non-positive pitch (negative $linespace) means everything fits.
-                $linepitch = $fontheight + $linespace;
-                $region_max_lines = $linepitch > 0 ? (int) (($vspace + $linespace) / $linepitch) : $numlines;
-                $lastblock = $numlines <= $region_max_lines;
-
-                $rlines = $lines;
-                if ($numlines > $region_max_lines) {
-                    $rlines = \array_slice($lines, 0, $region_max_lines);
-                }
-
-                $txt_pheight = ($numlines * $fontHeightVal) + (($numlines - 1) * $this->toPoints($linespace));
-
-                $cell_pheight = $cell_pnth;
-                if ($height <= 0) {
-                    $cell_pheight = $this->cellMinHeight($txt_pheight, $valign, $cell);
-                }
-
-                $txt_pnty = $this->textVPosFromCell($cell_pnty, $cell_pheight, $txt_pheight, $valign, $cell);
-                $line_posy = $this->toYUnit($txt_pnty);
-
-                $this->cellbbox[] = [
-                    'x' => $this->toUnit($cell_pntx),
-                    'y' => $this->toYUnit($cell_pnty),
-                    'w' => $this->toUnit($cell_pwidth),
-                    'h' => $this->toUnit($cell_pheight),
-                ];
-
-                $out = $this->outTextLines(
-                    $ordarr,
-                    $rlines,
-                    $line_posx,
-                    $line_posy,
-                    $line_width,
-                    $offset,
-                    $fontascent,
-                    $linespace,
-                    $strokewidth,
-                    $wordspacing,
-                    $leading,
-                    $rise,
-                    $halign,
-                    $lastblock and $jlast,
-                    $fill,
-                    $stroke,
-                    $underline,
-                    $linethrough,
-                    $overline,
-                    $clip,
-                    $shadow,
-                    $baseRtl,
-                    $bidi,
-                );
-
-                if ($drawcell) {
-                    $styles = $cstyles;
-                    if ($num_blocks > 0) {
-                        $styles[0]['lineWidth'] = 0;
-                        !isset($styles[0]['fillColor']) || $styles[0]['fillColor'] === ''
-                            ? null
-                            : ($styles[0]['lineColor'] = $styles[0]['fillColor']);
-                        if (!$lastblock) {
-                            $styles[2]['lineWidth'] = 0;
-                            !isset($styles[2]['fillColor']) || $styles[2]['fillColor'] === ''
-                                ? null
-                                : ($styles[2]['lineColor'] = $styles[2]['fillColor']);
-                        }
-                    }
-
-                    // The cell background and borders are decorations: a tagged mode
-                    // marks them as artifacts (ISO 14289-1 clause 7.1).
-                    $celldraw = $this->drawCell($cell_pntx, $cell_pnty, $cell_pwidth, $cell_pheight, $styles, $cell);
-                    $out = $this->tagPdfUaArtifactContent($celldraw) . $out;
-                }
-
-                if ($fontout_prefix !== '' && $num_blocks === 0) {
-                    $out = $fontout_prefix . $out;
-                }
-
-                // The ActualText covers only the text rendered in this block.
-                $actualText = '';
-                if ($this->isTaggedMode()) {
-                    $blockchars = $lastblock ? null : $lines[$region_max_lines]['pos'] ?? null;
-                    $actualText = $this->getActualTextForOrdarr(\array_slice($ordarr, 0, $blockchars));
-                }
-
-                $this->page->addContent($this->tagPdfUaTextContent($out, $pid, $actualText), $pid);
-
-                if ($lastblock) {
-                    break;
-                }
-
-                if (!isset($lines[$region_max_lines]['pos'])) {
-                    break;
-                }
-
-                $bidi = $this->sliceBidiLevels($bidi, $lines[$region_max_lines]['pos']);
-                $ordarr = \array_slice($ordarr, $lines[$region_max_lines]['pos']);
-                $dim = $this->font->getOrdArrDims($ordarr);
-                $posy = 0;
-                $offset = 0;
-                $num_blocks++;
-
-                $cell = $ocell;
-                $cell['margin']['T'] = 0;
-                $cell['margin']['B'] = 0;
-
-                $beforeRegion = (int) $this->page->getPage($pid)['currentRegion'];
-                $this->page->getNextRegion($pid);
-                $curpid = (int) $this->page->getPageId();
-                if ($curpid > $pid) {
-                    $pid = $curpid;
-                    $this->setPageContext($pid);
-                } elseif ((int) $this->page->getPage($pid)['currentRegion'] === $beforeRegion) {
-                    // No further region or page to flow into: stop.
-                    break;
-                }
-            }
+            $this->addTextCellBlocks($flow, $tstyle);
         } finally {
-            if ($restore_font) {
-                $this->font->popLastFont();
-                if ($restore_font_output) {
-                    $fontout_suffix = $fontout_restore;
-                    if ($fontout_suffix === '') {
-                        $fontout_suffix = $this->font->getOutCurrentFont();
-                    }
-                }
-            }
+            $fontout_suffix = $this->restoreTextCellFitFont(
+                $fit_state['restore_font'],
+                $fit_state['restore_font_output'],
+                $fit_state['fontout_restore'],
+            );
         }
 
+        $pid = $flow['pid'];
         if ($fontout_suffix !== '') {
             $this->page->addContent($fontout_suffix, $pid);
         }
@@ -890,29 +1018,303 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     }
 
     /**
+     * Returns the cell border styles of addTextCell(): the current style when none is
+     * given, expanded to the four sides when one style applies to all borders of a
+     * drawn cell.
+     *
+     * @param TextCellStylesInput $styles Cell border styles.
+     * @param bool $drawcell True when the cell border is drawn.
+     *
+     * @return array<int|string, StyleDataOpt>
+     */
+    protected function getTextCellStyles(array $styles, bool $drawcell): array
+    {
+        $cstyles = $styles;
+        if ($cstyles === []) {
+            $cstyles = ['all' => $this->graph->getCurrentStyleArray()];
+        }
+        if ($drawcell && \count($cstyles) === 1 && isset($cstyles['all']) && $cstyles['all'] !== []) {
+            $cstyles[0] = $cstyles['all'];
+            $cstyles[1] = $cstyles['all'];
+            $cstyles[2] = $cstyles['all'];
+            $cstyles[3] = $cstyles['all'];
+        }
+
+        return $cstyles;
+    }
+
+    /**
+     * Restore the font selected before a text cell was fitted by font size, and return
+     * the PDF code that selects it again, or '' when no font was changed.
+     *
+     * @param bool $restore True when the fit selected another font size.
+     * @param bool $output True when the restored font must be selected in the output.
+     * @param string $restoreOut PDF code that selects the restored font, or '' to build it.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function restoreTextCellFitFont(bool $restore, bool $output, string $restoreOut): string
+    {
+        if (!$restore) {
+            return '';
+        }
+
+        $this->font->popLastFont();
+        if (!$output) {
+            return '';
+        }
+
+        $fontout_suffix = $restoreOut;
+        if ($fontout_suffix === '') {
+            $fontout_suffix = $this->font->getOutCurrentFont();
+        }
+
+        return $fontout_suffix;
+    }
+
+    /**
+     * Record the bounding box of a text cell given in points.
+     *
+     * @param float $pntx Abscissa of the cell in points.
+     * @param float $pnty Ordinate of the cell in points.
+     * @param float $pwidth Cell width in points.
+     * @param float $pheight Cell height in points.
+     *
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     */
+    protected function pushTextCellBBox(float $pntx, float $pnty, float $pwidth, float $pheight): void
+    {
+        $this->pushCellBBox([
+            'x' => $this->toUnit($pntx),
+            'y' => $this->toYUnit($pnty),
+            'w' => $this->toUnit($pwidth),
+            'h' => $this->toUnit($pheight),
+        ]);
+    }
+
+    /**
+     * Add the text of addTextCell() to the page, one block per region, and move to the
+     * next region or page while text remains.
+     *
+     * @param TTextCellFlow $flow Text cell state; 'pid' is set to the page of the last block.
+     * @param TTextCellStyle $tstyle Text rendering options.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     */
+    protected function addTextCellBlocks(array &$flow, array $tstyle): void
+    {
+        $num_blocks = 0;
+        $ocell = $flow['cell'];
+        $cell = $ocell;
+
+        // loop through the regions to fit all available text
+        while (true) {
+            $pid = $flow['pid'];
+            $region = $this->page->getRegion($pid);
+            $regionRy = $region['RY'];
+            $cell_pnty = $this->toYPoints($flow['posy'] + $regionRy) - $cell['margin']['T'];
+            $cell_posy = $this->toYUnit($cell_pnty);
+
+            $cell_pwidth = $this->toPoints($flow['width']);
+            if ($flow['width'] <= 0) {
+                // cellMaxWidth() takes the horizontal offset within the region, so the
+                // region RX is excluded. The width is capped by the remaining text
+                // width ($dim['totwidth']) rather than the previous region's width.
+                $cell_pwidth = \min(
+                    $this->cellMaxWidth($this->toPoints($flow['posx']), $cell),
+                    $this->cellMinWidth($flow['dim']['totwidth'], $flow['halign'], $cell),
+                );
+            }
+
+            $prefitblock = $flow['prefit'] && $num_blocks === 0;
+            $txt_pwidth = $this->textMaxWidth($cell_pwidth, $cell);
+            $display_pwidth = $prefitblock ? $flow['prefitwidth'] : $txt_pwidth;
+            $cell_pntx = $this->toPoints($flow['posx'] + $region['RX']) + $cell['margin']['L'];
+            $txt_pntx = $this->textHPosFromCell($cell_pntx, $cell_pwidth, $display_pwidth, $flow['halign'], $cell);
+
+            $lines = $prefitblock
+                ? $flow['prefitlines']
+                : $this->splitLines($flow['ordarr'], $flow['dim'], $txt_pwidth, $this->toPoints($flow['offset']));
+            $numlines = \count($lines);
+
+            // The available vertical space is the region height minus the offset within the
+            // region (cell_posy is an absolute page position, so the region RY is removed).
+            $vspace = $this->textMaxHeight(
+                $region['RH'] + $cell['margin']['B'] + $cell['padding']['B'] - ($cell_posy - $regionRy),
+            );
+            // Line pitch is the font height plus the extra line spacing.
+            // A non-positive pitch (negative $linespace) means everything fits.
+            $linepitch = $flow['fontheight'] + $flow['linespace'];
+            $region_max_lines = $linepitch > 0 ? (int) (($vspace + $flow['linespace']) / $linepitch) : $numlines;
+            $lastblock = $numlines <= $region_max_lines;
+
+            $rlines = $lines;
+            if ($numlines > $region_max_lines) {
+                $rlines = \array_slice($lines, 0, $region_max_lines);
+            }
+
+            $txt_pheight =
+                ($numlines * $flow['fontheightpts']) + (($numlines - 1) * $this->toPoints($flow['linespace']));
+
+            $cell_pheight = $this->toPoints($flow['height']);
+            if ($flow['height'] <= 0) {
+                $cell_pheight = $this->cellMinHeight($txt_pheight, $flow['valign'], $cell);
+            }
+
+            $txt_pnty = $this->textVPosFromCell($cell_pnty, $cell_pheight, $txt_pheight, $flow['valign'], $cell);
+
+            $this->pushTextCellBBox($cell_pntx, $cell_pnty, $cell_pwidth, $cell_pheight);
+
+            $out = $this->outTextLines(
+                $flow['ordarr'],
+                $rlines,
+                $this->toUnit($txt_pntx),
+                $this->toYUnit($txt_pnty),
+                $this->toUnit($display_pwidth),
+                $flow['offset'],
+                $flow['ascent'],
+                $flow['linespace'],
+                $tstyle['strokewidth'],
+                $tstyle['wordspacing'],
+                $tstyle['leading'],
+                $tstyle['rise'],
+                $flow['halign'],
+                $lastblock and $tstyle['jlast'],
+                $tstyle['fill'],
+                $tstyle['stroke'],
+                $tstyle['underline'],
+                $tstyle['linethrough'],
+                $tstyle['overline'],
+                $tstyle['clip'],
+                $tstyle['shadow'],
+                $flow['basertl'],
+                $flow['bidi'],
+            );
+
+            if ($flow['drawcell']) {
+                // The cell background and borders are decorations: a tagged mode
+                // marks them as artifacts (ISO 14289-1 clause 7.1).
+                $styles = $this->getTextCellBlockStyles($flow['styles'], $num_blocks, $lastblock);
+                $celldraw = $this->drawCell($cell_pntx, $cell_pnty, $cell_pwidth, $cell_pheight, $styles, $cell);
+                $out = $this->tagPdfUaArtifactContent($celldraw) . $out;
+            }
+
+            if ($flow['fontprefix'] !== '' && $num_blocks === 0) {
+                $out = $flow['fontprefix'] . $out;
+            }
+
+            // The ActualText covers only the text rendered in this block.
+            $actualText = '';
+            if ($this->isTaggedMode()) {
+                $blockchars = $lastblock ? null : $lines[$region_max_lines]['pos'] ?? null;
+                $actualText = $this->getActualTextForOrdarr(\array_slice($flow['ordarr'], 0, $blockchars));
+            }
+
+            $this->page->addContent($this->tagPdfUaTextContent($out, $pid, $actualText), $pid);
+
+            if ($lastblock || !isset($lines[$region_max_lines]['pos'])) {
+                break;
+            }
+
+            $flow['bidi'] = $this->sliceBidiLevels($flow['bidi'], $lines[$region_max_lines]['pos']);
+            $flow['ordarr'] = \array_slice($flow['ordarr'], $lines[$region_max_lines]['pos']);
+            $flow['dim'] = $this->font->getOrdArrDims($flow['ordarr']);
+            $flow['posy'] = 0;
+            $flow['offset'] = 0;
+            $num_blocks++;
+
+            $cell = $ocell;
+            $cell['margin']['T'] = 0;
+            $cell['margin']['B'] = 0;
+
+            // A region that fits no line ends the text after the move to the next region.
+            if (!$this->advanceTextCellRegion($flow['pid']) || $region_max_lines <= 0) {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Returns the border styles of a text cell block: a block after the first one has
+     * no top border, and a block before the last one has no bottom border; the
+     * removed borders take the fill color.
+     *
+     * @param array<int|string, StyleDataOpt> $cstyles Cell border styles.
+     * @param int $block Index of the block.
+     * @param bool $lastblock True for the last block.
+     *
+     * @return array<int|string, StyleDataOpt>
+     */
+    protected function getTextCellBlockStyles(array $cstyles, int $block, bool $lastblock): array
+    {
+        $styles = $cstyles;
+        if ($block > 0) {
+            $styles[0]['lineWidth'] = 0;
+            !isset($styles[0]['fillColor']) || $styles[0]['fillColor'] === ''
+                ? null
+                : ($styles[0]['lineColor'] = $styles[0]['fillColor']);
+            if (!$lastblock) {
+                $styles[2]['lineWidth'] = 0;
+                !isset($styles[2]['fillColor']) || $styles[2]['fillColor'] === ''
+                    ? null
+                    : ($styles[2]['lineColor'] = $styles[2]['fillColor']);
+            }
+        }
+
+        return $styles;
+    }
+
+    /**
+     * Move to the next region of a page, or to the next page. Returns false when there
+     * is no further region or page to flow into.
+     *
+     * @param int $pid Page index, set to the new page.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function advanceTextCellRegion(int &$pid): bool
+    {
+        $beforeRegion = (int) $this->page->getPage($pid)['currentRegion'];
+        $this->page->getNextRegion($pid);
+        $curpid = (int) $this->page->getPageId();
+        if ($curpid > $pid) {
+            $pid = $curpid;
+            $this->setPageContext($pid);
+            return true;
+        }
+
+        return (int) $this->page->getPage($pid)['currentRegion'] !== $beforeRegion;
+    }
+
+    /**
      * Suspend structure tagging and marked-content recording.
      *
      * While suspended, beginStructElem()/endStructElem() and the marked-content
      * helpers are no-ops, so no structure elements are appended and the per-page
-     * MCID counter does not advance.
+     * MCID counter does not advance. The PDF/UA mode stays set, so the
+     * conformance rules still apply to the content drawn while suspended.
      *
-     * Returns the previous mode, to be passed back to resumePdfUaTagging().
+     * Returns the current mode, to be passed back to resumePdfUaTagging().
      * Suspensions nest.
      */
     public function suspendPdfUaTagging(): string
     {
-        $previous = $this->pdfuaMode;
-        $this->pdfuaMode = '';
         ++$this->taggingSuspendDepth;
-        return $previous;
+        return $this->pdfuaMode;
     }
 
     /**
-     * Resume structure tagging, restoring the mode returned by suspendPdfUaTagging().
+     * Resume structure tagging after suspendPdfUaTagging().
+     *
+     * The argument is not used: the PDF/UA mode is never changed by a suspension.
      */
     public function resumePdfUaTagging(string $previous): void
     {
-        $this->pdfuaMode = $previous;
+        unset($previous);
         if ($this->taggingSuspendDepth > 0) {
             --$this->taggingSuspendDepth;
         }
@@ -931,6 +1333,8 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      *                                    a PDF dictionary in the /A entry.
      * @param bool        $required When true, the element is kept in the structure tree even if
      *                              it receives no marked content (e.g. an empty table cell).
+     * @param string|null $lang Optional natural language of the element content, written as
+     *                          /Lang (BCP 47 tag, or '' for an unknown language).
      */
     public function beginStructElem(
         string $role,
@@ -938,6 +1342,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         ?string $alt = null,
         array $attr = [],
         bool $required = false,
+        ?string $lang = null,
     ): void {
         if (!$this->isTaggedMode()) {
             return;
@@ -962,7 +1367,35 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $entry['required'] = true;
         }
 
+        if ($lang !== null) {
+            $entry['lang'] = $lang;
+        }
+
         $this->pdfuaStructStack[] = $entry;
+    }
+
+    /**
+     * Returns the document language (BCP 47 tag), or '' when none is set.
+     */
+    protected function getDocumentLanguage(): string
+    {
+        return '';
+    }
+
+    /**
+     * Returns the language of the content added to the open structure element: the
+     * language of the innermost open element that sets one, or the document language.
+     */
+    protected function getPdfUaLangInEffect(): string
+    {
+        foreach (\array_reverse($this->pdfuaStructStack) as $entry) {
+            $lang = $entry['lang'] ?? null;
+            if ($lang !== null) {
+                return $lang;
+            }
+        }
+
+        return $this->getDocumentLanguage();
     }
 
     /**
@@ -976,6 +1409,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         $topIndex = \array_key_last($this->pdfuaStructStack);
+        // @mago-expect analysis:impossible-condition
         if (!isset($this->pdfuaStructStack[$topIndex])) {
             return;
         }
@@ -994,7 +1428,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $this->pdfuaStructLog[] = $top;
 
             $parentTop = \array_key_last($this->pdfuaStructStack);
-            if ($parentTop !== null && isset($this->pdfuaStructStack[$parentTop])) {
+            if ($parentTop !== null) {
                 $parentEntry = $this->pdfuaStructStack[$parentTop];
                 /** @var TPdfUaStructKid $kid */
                 $kid = [
@@ -1161,6 +1595,62 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     ): array {
         $fit = $this->normalizeTextCellFitMode($fit);
 
+        // The fit modes detect a word wider than the cell by its width, so the word is
+        // not broken between two characters while a fit mode applies.
+        $wordbreakfallback = $this->wordbreakfallback;
+        if ($fit !== '' && $txt_pwidth > 0 && $inner_pheight > 0) {
+            $this->wordbreakfallback = false;
+        }
+
+        try {
+            return $this->resolveTextCellFitLayout(
+                $fit,
+                $ordarr,
+                $dim,
+                $txt_pwidth,
+                $inner_pheight,
+                $offset_points,
+                $linespace_points,
+                $bidi,
+            );
+        } finally {
+            $this->wordbreakfallback = $wordbreakfallback;
+        }
+    }
+
+    /**
+     * Resolve the fitted text-cell geometry and any temporary font state changes for a
+     * normalized fit mode (see resolveTextCellFitState()).
+     *
+     * @param array<int, int> $ordarr
+     * @param TTextDims $dim
+     * @param TBidiLevels $bidi Bidi levels of $ordarr.
+     *
+     * @return array{
+     *     ordarr: array<int, int>,
+     *     bidi: TBidiLevels,
+     *     dim: TTextDims,
+     *     lines: array<int, TextLinePos>,
+     *     txtheight: float,
+     *     line_width_points: float,
+     *     fontout_prefix: string,
+     *     restore_font: bool,
+     *     restore_font_output: bool,
+     *     fontout_restore: string
+     * }
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function resolveTextCellFitLayout(
+        string $fit,
+        array $ordarr,
+        array $dim,
+        float $txt_pwidth,
+        float $inner_pheight,
+        float $offset_points,
+        float $linespace_points,
+        array $bidi = self::BIDI_NONE,
+    ): array {
         $base_layout = $this->getTextCellLayout(
             $ordarr,
             $dim,
@@ -1770,12 +2260,16 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $mcid = $this->pdfuapagemcid[$pid] ?? 0;
         $stackTop = \array_key_last($this->pdfuaStructStack);
-        $role = $stackTop !== null && isset($this->pdfuaStructStack[$stackTop])
-            ? $this->pdfuaStructStack[$stackTop]['role']
-            : 'P';
+        $role = $stackTop !== null ? $this->pdfuaStructStack[$stackTop]['role'] : 'P';
         $atEntry = '';
         if ($actualText !== '') {
-            $atEntry = ' /ActualText ' . $this->formatPdfUaActualText($actualText);
+            $atEntry =
+                ' /ActualText '
+                . (
+                    $this->hasPageAlias($actualText)
+                        ? $this->getPageAliasActualTextMark($actualText)
+                        : $this->formatPdfUaActualText($actualText)
+                );
         }
         $open = '/' . $role . ' <</MCID ' . $mcid . $atEntry . '>> BDC' . "\n";
         $close = 'EMC' . "\n";
@@ -1810,8 +2304,11 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         // so plain text without decorations keeps its existing tagging.
         if (
             $tailEnd > $etEnd
-            && \preg_match('~(?:^|\s)(?:f\*?|S|s|B\*?|b\*?)(?:\s|$)~', \substr($content, $etEnd, $tailEnd - $etEnd))
-                === 1
+            && \preg_match('~(?:^|[\t\n\x0B\f\r ])(?:f\*?|S|s|B\*?|b\*?)(?:[\t\n\x0B\f\r ]|$)~', \substr(
+                $content,
+                $etEnd,
+                $tailEnd - $etEnd,
+            )) === 1
         ) {
             $etEnd = $tailEnd;
         }
@@ -1867,7 +2364,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         $stackTop = \array_key_last($this->pdfuaStructStack);
-        if ($stackTop !== null && isset($this->pdfuaStructStack[$stackTop])) {
+        if ($stackTop !== null) {
             $stackEntry = $this->pdfuaStructStack[$stackTop];
             if (!isset($stackEntry['annots']) || $stackEntry['annots'] === []) {
                 $stackEntry['annots'] = [];
@@ -1941,11 +2438,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         $this->pdfuapagemcid[$pid] = $mcid + 1;
 
         $stackTop = \array_key_last($this->pdfuaStructStack);
-        if (
-            $stackTop !== null
-            && isset($this->pdfuaStructStack[$stackTop])
-            && $this->pdfuaStructStack[$stackTop]['role'] === 'Figure'
-        ) {
+        if ($stackTop !== null && $this->pdfuaStructStack[$stackTop]['role'] === 'Figure') {
             // Already inside an open Figure bracket (e.g. from a <figure> HTML tag).
             // Assign the MCID directly to that bracket so we don't produce Figure > Figure.
             $stackEntry = $this->pdfuaStructStack[$stackTop];
@@ -2019,7 +2512,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         $stackTop = \array_key_last($this->pdfuaStructStack);
-        if ($stackTop !== null && isset($this->pdfuaStructStack[$stackTop])) {
+        if ($stackTop !== null) {
             $entry = $this->pdfuaStructStack[$stackTop];
             $entry['refpid'] = $pid;
             $this->pdfuaStructStack[$stackTop] = $entry;
@@ -2043,11 +2536,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         $stackTop = \array_key_last($this->pdfuaStructStack);
-        if (
-            $stackTop !== null
-            && isset($this->pdfuaStructStack[$stackTop])
-            && ($role === '' || $this->pdfuaStructStack[$stackTop]['role'] === $role)
-        ) {
+        if ($stackTop !== null && ($role === '' || $this->pdfuaStructStack[$stackTop]['role'] === $role)) {
             $entry = $this->pdfuaStructStack[$stackTop];
             $merged = $this->mergePdfUaStructBBox($entry['bbox'] ?? [], $bbox);
             if ($merged !== []) {
@@ -2177,92 +2666,62 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             return '';
         }
 
-        if ($halign === '') {
-            $halign = $this->rtl ? 'R' : 'L';
-        }
-
-        $firstlinehalign = $halign;
-        if ($halign === 'c') {
-            $halign = 'C';
-            $firstlinehalign = 'L';
-        } elseif ($halign === 'r') {
-            $halign = 'R';
-            $firstlinehalign = 'L';
-        }
+        [$halign, $firstlinehalign] = $this->getTextLinesHAlign($halign);
 
         $num_lines = \count($lines);
         $lastline = $num_lines - 1;
-        $hasTextBBox = false;
-        $hasGlyphs = false;
-        $minx = 0.0;
-        $miny = 0.0;
-        $maxx = 0.0;
-        $maxy = 0.0;
+        $tbox = ['has' => false, 'glyphs' => false, 'minx' => 0.0, 'miny' => 0.0, 'maxx' => 0.0, 'maxy' => 0.0];
 
         // The offset shortens the first line at the side that line starts from:
         // the right one for an RTL paragraph, where the line box is trimmed
         // instead of being moved, unless the offset is a left-to-right cursor position.
-        $line_posx = $baseRtl && !$this->textOffsetFromLeft ? $posx : $posx + $offset;
+        // A right-to-left cursor position always trims the right side.
+        $trimright = $this->textOffsetFromRight || $baseRtl && !$this->textOffsetFromLeft;
+        $line_posx = $trimright ? $posx : $posx + $offset;
         $line_posy = $posy + $fontascent;
 
         $out = '';
         $leadseparator = $this->textLeadSeparator;
         foreach ($lines as $i => $data) {
-            $line_ordarr = $this->getVisualLineOrdArr($ordarr, $bidi, $data['pos'], $data['chars']);
-            $nextord = $ordarr[$data['pos'] + $data['chars']] ?? null;
-            // The word separator after the line (skipped at the line break, or removed
-            // by the caller after the text) is written as a space, so that the extracted
-            // and tagged text keeps the word break. The line metrics exclude it, so the
-            // layout is unchanged.
-            $trailseparator =
-                $line_ordarr !== []
-                && ($this->isWrapWordSeparator($nextord) || $nextord === null && $this->textTrailSeparator);
-            if ($trailseparator && !$baseRtl) {
-                $line_ordarr[] = UnicodeConstant::SPACE;
-                $this->font->addSubsetChar($this->font->getCurrentFont()['key'], UnicodeConstant::SPACE);
-            }
-            $line_txt = \implode('', $this->uniconv->ordArrToChrArr($line_ordarr));
-            $line_dim = [
-                'chars' => $data['chars'],
-                'spaces' => $data['spaces'],
-                'totwidth' => $data['totwidth'],
-                'totspacewidth' => $data['totspacewidth'],
-                'words' => $data['words'],
-                'split' => [],
-            ];
+            [$line_ordarr, $line_txt, $line_dim, $nextord, $trailseparator] = $this->getTextLineContent(
+                $ordarr,
+                $bidi,
+                $data,
+                $baseRtl,
+            );
 
             $cell_width = $width - $offset;
-            $line_halign = $i === 0 ? $firstlinehalign : $halign;
+            $line_halign = $this->getTextLineHAlign(
+                $i === 0 ? $firstlinehalign : $halign,
+                $baseRtl,
+                $data['septype'],
+                $i === $lastline && $jlast,
+            );
+
+            [$jwidth, $line_ws, $wordSpacingWidth] = $this->getTextLineJustification(
+                $data,
+                $halign,
+                $wordspacing,
+                $cell_width,
+                $i,
+                $i < $lastline || !$jlast,
+            );
+
+            // The line is aligned with its drawn width, word spacing included.
+            $align_pwidth = $wordSpacingWidth
+                ? $this->toPoints($jwidth)
+                : $line_dim['totwidth'] + $this->toPoints($data['spaces'] * $line_ws);
+            if ($i === $lastline && $i > 0 && ($line_halign === 'C' || $line_halign === 'R')) {
+                $align_pwidth += $this->textLastLineTrail;
+            }
+
             $txt_posx = $this->toUnit($this->textHPosFromCell(
                 $this->toPoints($line_posx),
                 $this->toPoints($cell_width),
-                $line_dim['totwidth'],
+                $align_pwidth,
                 $line_halign,
                 static::ZEROCELL,
             ));
-
-            $jwidth = 0;
-            $line_ws = $wordspacing;
-            if ($halign === 'J' && $data['septype'] !== 'B' && ($i < $lastline || !$jlast)) {
-                $jwidth = $cell_width;
-            }
-
-            // With custom inline word spacing, the first line uses the pre-computed
-            // word spacing and wrapped lines use per-line justification.
-            if ($wordspacing > 0 && $i > 0) {
-                $line_ws = 0;
-                if ($data['septype'] !== 'B' && ($i < $lastline || !$jlast)) {
-                    $jwidth = $cell_width;
-                }
-            }
-
-            // The Tw operator applies only to the single-byte code 32, so a composite
-            // font gets the word spacing as the equivalent justification width.
-            $wordSpacingWidth = $line_ws > 0 && $jwidth <= 0 && $this->isunicode && !$this->font->isCurrentByteFont();
-            if ($wordSpacingWidth) {
-                $jwidth = $this->toUnit($data['totwidth']) + ($data['spaces'] * $line_ws);
-                $line_ws = 0;
-            }
 
             // The separators of an RTL line are written in visual order, as its glyphs:
             // the trailing one at the left and the leading one at the right.
@@ -2271,6 +2730,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 $out .= $this->getOutWordSeparator($txt_posx, $line_posy);
             }
 
+            $this->textAliasAlign = $jwidth > 0 ? 'J' : $line_halign;
             $out .= $this->getOutTextLine(
                 $line_txt,
                 $line_ordarr,
@@ -2290,6 +2750,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 $clip,
                 $shadow,
             );
+            $this->textAliasAlign = 'L';
 
             if ($lineseparator && $baseRtl) {
                 $line_pwidth = $jwidth > 0 ? $jwidth : $this->toUnit($data['totwidth']) + ($data['spaces'] * $line_ws);
@@ -2313,47 +2774,224 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
             $offset = 0;
             $line_posx = $posx;
-            $bbox = $this->getLastBBox();
-            $glyphline = $line_txt !== '';
-            if (!$glyphline) {
-                // An empty line pushes no bounding box, so synthesize a zero-width
-                // box at the current line position using outTextLine's geometry.
-                $emptyfont = $this->font->getCurrentFont();
-                $bbox = [
-                    'x' => $txt_posx,
-                    'y' => $line_posy - $this->toUnit($emptyfont['ascent']),
-                    'w' => 0.0,
-                    'h' => $this->toUnit($emptyfont['height']),
+            $bbox = $this->getTextLineBBox($txt_posx, $line_posy, $line_txt !== '');
+            $this->addTextLinesBBox($tbox, $bbox, $line_txt !== '');
+            if ($this->textLineBBoxes !== null && $line_txt !== '') {
+                $this->textLineBBoxes[] = [
+                    'x' => $bbox['x'],
+                    'y' => $bbox['y'],
+                    'w' => $jwidth > 0 ? $jwidth : $bbox['w'] + ($data['spaces'] * $line_ws),
+                    'h' => $bbox['h'],
                 ];
-            }
-            if ($glyphline || !$hasGlyphs) {
-                // A line without glyphs is measured horizontally only while no line with
-                // glyphs has been found, so that a first-line offset or a blank line
-                // never widens the text bounding box.
-                $reset = !$hasTextBBox || $glyphline && !$hasGlyphs;
-                $minx = $reset ? $bbox['x'] : \min($minx, $bbox['x']);
-                $maxx = $reset ? $bbox['x'] + $bbox['w'] : \max($maxx, $bbox['x'] + $bbox['w']);
-                $hasGlyphs = $hasGlyphs || $glyphline;
-            }
-            if (!$hasTextBBox) {
-                $hasTextBBox = true;
-                $miny = $bbox['y'];
-                $maxy = $bbox['y'] + $bbox['h'];
-            } else {
-                $miny = \min($miny, $bbox['y']);
-                $maxy = \max($maxy, $bbox['y'] + $bbox['h']);
             }
             $line_posy = $bbox['y'] + $bbox['h'] + $fontascent + $linespace;
         }
 
-        $this->textbbox[] = [
-            'x' => $minx,
-            'y' => $miny,
-            'w' => $maxx - $minx,
-            'h' => $maxy - $miny,
-        ];
+        $this->textbbox = $this->getNextBBoxList($this->textbbox, [
+            'x' => $tbox['minx'],
+            'y' => $tbox['miny'],
+            'w' => $tbox['maxx'] - $tbox['minx'],
+            'h' => $tbox['maxy'] - $tbox['miny'],
+        ]);
 
         return $out;
+    }
+
+    /**
+     * Returns the alignment of the text lines and of the first line. An empty alignment
+     * is the start side of the document direction; 'c' and 'r' center or right-align
+     * the lines after the first one, which is left-aligned.
+     *
+     * @param string $halign Horizontal alignment.
+     *
+     * @return array{0: string, 1: string}
+     */
+    protected function getTextLinesHAlign(string $halign): array
+    {
+        if ($halign === '') {
+            $halign = $this->rtl ? 'R' : 'L';
+        }
+
+        $firstlinehalign = $halign;
+        if ($halign === 'c') {
+            $halign = 'C';
+            $firstlinehalign = 'L';
+        } elseif ($halign === 'r') {
+            $halign = 'R';
+            $firstlinehalign = 'L';
+        }
+
+        return [$halign, $firstlinehalign];
+    }
+
+    /**
+     * Returns the visual-order code points, the text and the metrics of a line, the
+     * code point after it, and whether a word separator follows it. The separator is
+     * appended as a space to a left-to-right line, so that the extracted and tagged
+     * text keeps the word break.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints.
+     * @param TBidiLevels $bidi Bidi levels of the code points.
+     * @param TextLinePos $data Line metrics.
+     * @param bool $baseRtl True for a right-to-left paragraph.
+     *
+     * @return array{0: array<int, int>, 1: string, 2: TTextDims, 3: ?int, 4: bool}
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getTextLineContent(array $ordarr, array $bidi, array $data, bool $baseRtl): array
+    {
+        $line_ordarr = $this->getVisualLineOrdArr($ordarr, $bidi, $data['pos'], $data['chars']);
+        $nextord = $ordarr[$data['pos'] + $data['chars']] ?? null;
+        // The word separator after the line (skipped at the line break, or removed
+        // by the caller after the text) is written as a space, so that the extracted
+        // and tagged text keeps the word break. The line metrics exclude it, so the
+        // layout is unchanged.
+        $trailseparator =
+            $line_ordarr !== []
+            && ($this->isWrapWordSeparator($nextord) || $nextord === null && $this->textTrailSeparator);
+        if ($trailseparator && !$baseRtl) {
+            $line_ordarr[] = UnicodeConstant::SPACE;
+            $this->font->addSubsetChar($this->font->getCurrentFont()['key'], UnicodeConstant::SPACE);
+        }
+        $line_txt = \implode('', $this->uniconv->ordArrToChrArr($line_ordarr));
+        $line_dim = [
+            'chars' => $data['chars'],
+            'spaces' => $data['spaces'],
+            'totwidth' => $data['totwidth'],
+            'totspacewidth' => $data['totspacewidth'],
+            'words' => $data['words'],
+            'split' => [],
+        ];
+
+        return [$line_ordarr, $line_txt, $line_dim, $nextord, $trailseparator];
+    }
+
+    /**
+     * Returns the horizontal alignment of a line: a justified line that is not
+     * justified starts at the right side of a right-to-left paragraph.
+     *
+     * @param string $halign Alignment of the line.
+     * @param bool $baseRtl True for a right-to-left paragraph.
+     * @param string $septype Separator type at the line end ('B' for a paragraph break).
+     * @param bool $lastJLast True for the last line when the last line is not justified.
+     */
+    protected function getTextLineHAlign(string $halign, bool $baseRtl, string $septype, bool $lastJLast): string
+    {
+        $line_halign = $halign;
+        if ($line_halign === 'J' && ($this->rtl || $baseRtl) && ($septype === 'B' || $lastJLast)) {
+            // A line that is not justified starts at the right side of a
+            // right-to-left paragraph.
+            $line_halign = 'R';
+        }
+
+        return $line_halign;
+    }
+
+    /**
+     * Returns the justification width, the word spacing and whether the word spacing
+     * is applied as a justification width (composite fonts) for a line.
+     *
+     * @param TextLinePos $data Line metrics.
+     * @param string $halign Horizontal alignment of the text.
+     * @param float $wordspacing Word spacing.
+     * @param float $cell_width Width of the line box.
+     * @param int $i Line index.
+     * @param bool $notLast True for a line that is not the last one, or when the last line is justified.
+     *
+     * @return array{0: float|int, 1: float|int, 2: bool}
+     */
+    protected function getTextLineJustification(
+        array $data,
+        string $halign,
+        float $wordspacing,
+        float $cell_width,
+        int $i,
+        bool $notLast,
+    ): array {
+        $jwidth = 0;
+        $line_ws = $wordspacing;
+        if ($halign === 'J' && $data['septype'] !== 'B' && $notLast) {
+            $jwidth = $cell_width;
+        }
+
+        // With custom inline word spacing, the first line uses the pre-computed
+        // word spacing and wrapped lines use per-line justification.
+        if ($wordspacing > 0 && $i > 0) {
+            $line_ws = 0;
+            if ($data['septype'] !== 'B' && $notLast) {
+                $jwidth = $cell_width;
+            }
+        }
+
+        // The Tw operator applies only to the single-byte code 32, so a composite
+        // font gets the word spacing as the equivalent justification width.
+        $wordSpacingWidth = $line_ws > 0 && $jwidth <= 0 && $this->isunicode && !$this->font->isCurrentByteFont();
+        if ($wordSpacingWidth) {
+            $jwidth = $this->toUnit($data['totwidth']) + ($data['spaces'] * $line_ws);
+            $line_ws = 0;
+        }
+
+        return [$jwidth, $line_ws, $wordSpacingWidth];
+    }
+
+    /**
+     * Returns the bounding box of a rendered line: the last bounding box, or a
+     * zero-width box at the line position for a line without glyphs.
+     *
+     * @param float $txt_posx Abscissa of the line.
+     * @param float $line_posy Baseline ordinate of the line.
+     * @param bool $glyphline True when the line has glyphs.
+     *
+     * @return TBBox
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getTextLineBBox(float $txt_posx, float $line_posy, bool $glyphline): array
+    {
+        $bbox = $this->getLastBBox();
+        if (!$glyphline) {
+            // An empty line pushes no bounding box, so synthesize a zero-width
+            // box at the current line position using outTextLine's geometry.
+            $emptyfont = $this->font->getCurrentFont();
+            $bbox = [
+                'x' => $txt_posx,
+                'y' => $line_posy - $this->toUnit($emptyfont['ascent']),
+                'w' => 0.0,
+                'h' => $this->toUnit($emptyfont['height']),
+            ];
+        }
+
+        return $bbox;
+    }
+
+    /**
+     * Add the bounding box of a line to the bounding box of the text lines.
+     *
+     * @param TTextLinesBBox $tbox Bounding box of the text lines.
+     * @param TBBox $bbox Bounding box of the line.
+     * @param bool $glyphline True when the line has glyphs.
+     */
+    protected function addTextLinesBBox(array &$tbox, array $bbox, bool $glyphline): void
+    {
+        if ($glyphline || !$tbox['glyphs']) {
+            // A line without glyphs is measured horizontally only while no line with
+            // glyphs has been found, so that a first-line offset or a blank line
+            // never widens the text bounding box.
+            $reset = !$tbox['has'] || $glyphline && !$tbox['glyphs'];
+            $tbox['minx'] = $reset ? $bbox['x'] : \min($tbox['minx'], $bbox['x']);
+            $tbox['maxx'] = $reset ? $bbox['x'] + $bbox['w'] : \max($tbox['maxx'], $bbox['x'] + $bbox['w']);
+            $tbox['glyphs'] = $tbox['glyphs'] || $glyphline;
+        }
+        if (!$tbox['has']) {
+            $tbox['has'] = true;
+            $tbox['miny'] = $bbox['y'];
+            $tbox['maxy'] = $bbox['y'] + $bbox['h'];
+        } else {
+            $tbox['miny'] = \min($tbox['miny'], $bbox['y']);
+            $tbox['maxy'] = \max($tbox['maxy'], $bbox['y'] + $bbox['h']);
+        }
     }
 
     /**
@@ -2412,9 +3050,22 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         $bidi = self::BIDI_NONE;
         $this->prepareText($txt, $ordarr, $dim, $forcedir, $baseRtl, $bidi);
         $ordarr = $this->reorderOrdArr($ordarr, $bidi);
+        // A single line has no line break: the break controls are not rendered.
+        $visible = \array_values(\array_filter(
+            $ordarr,
+            static fn(int $ord): bool => !isset(self::INVISIBLE_ORD[$ord]),
+        ));
+        if (\count($visible) !== \count($ordarr)) {
+            $ordarr = $visible;
+            $dim = $this->font->getOrdArrDims($ordarr);
+        }
+
         // $posx is in user units while the measured width is in points.
         $totWidth = $this->toUnit($dim['totwidth']);
 
+        // The anchored edge of a left-to-right line is kept when a page number alias is
+        // replaced by a value of a different width.
+        $aliasAlign = 'L';
         switch ($txtanchor) {
             case 'M':
                 if ($this->rtl || $forcedir === 'R') {
@@ -2422,6 +3073,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                     break;
                 }
                 $posx -= $totWidth / 2;
+                $aliasAlign = 'C';
                 break;
             case 'E':
                 if ($this->rtl || $forcedir === 'R') {
@@ -2429,13 +3081,19 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                     break;
                 }
                 $posx -= $totWidth;
+                $aliasAlign = 'R';
                 break;
             default:
                 // do nothing
                 break;
         }
 
-        return $this->getOutTextLine(
+        if ($width > 0) {
+            $aliasAlign = 'J';
+        }
+
+        $this->textAliasAlign = $aliasAlign;
+        $out = $this->getOutTextLine(
             $txt,
             $ordarr,
             $dim,
@@ -2454,6 +3112,9 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $clip,
             $shadow,
         );
+        $this->textAliasAlign = 'L';
+
+        return $out;
     }
 
     /**
@@ -2506,6 +3167,8 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $out = '';
 
+        // @mago-expect analysis:redundant-condition-given-docblock-type
+        // @mago-expect analysis:redundant-condition-given-docblock-type
         if ($shadow !== null && $shadow !== []) {
             if ($shadow['xoffset'] < 0) {
                 $posx += $shadow['xoffset'];
@@ -2563,6 +3226,297 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     }
 
     /**
+     * Returns the PDF code to draw a shaped run on one line with the current font.
+     *
+     * The current font must be a TrueTypeUnicode font converted from the font program the
+     * run was shaped with. Each glyph is recorded with its text for text extraction. The
+     * character spacing of the font does not apply within the run; the stretching does.
+     * When the run text is not empty and the PDF version is 1.5 or later, the run is
+     * wrapped in a Span marked-content sequence with the run text as ActualText.
+     * The content is not tagged: tagged documents use addShapedTextLine().
+     * The last bounding box (getLastBBox()) is set to the run.
+     *
+     * See doc/SHAPED_TEXT.md.
+     *
+     * @param ShapedRun $run         Shaped run.
+     * @param float     $posx        X position of the run start, in user units.
+     * @param float     $posy        Y position of the baseline, in user units.
+     * @param float     $strokewidth Stroke width.
+     * @param float     $rise        Text rise of the baseline.
+     * @param bool      $fill        If true fills the text.
+     * @param bool      $stroke      If true stroke the text.
+     * @param bool      $underline   If true underline the text.
+     * @param bool      $linethrough If true line through the text.
+     * @param bool      $overline    If true overline the text.
+     * @param bool      $clip        If true activate clipping mode.
+     *
+     * @throws PdfException if the current font does not encode its text as glyph indices.
+     * @throws \Com\Tecnick\Pdf\Font\Exception if a glyph index is outside the font.
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    public function getShapedTextLine(
+        ShapedRun $run,
+        float $posx = 0,
+        float $posy = 0,
+        float $strokewidth = 0,
+        float $rise = 0,
+        bool $fill = true,
+        bool $stroke = false,
+        bool $underline = false,
+        bool $linethrough = false,
+        bool $overline = false,
+        bool $clip = false,
+    ): string {
+        $out = $this->getOutShapedTextLine(
+            $run,
+            $posx,
+            $posy,
+            $strokewidth,
+            $rise,
+            $fill,
+            $stroke,
+            $underline,
+            $linethrough,
+            $overline,
+            $clip,
+        );
+        if ($run->getText() === '' || \version_compare($this->pdfver, '1.5', '<')) {
+            return $out;
+        }
+
+        return (
+            '/Span <</ActualText '
+            . $this->formatPdfUaActualText($run->getText())
+            . '>> BDC'
+            . "\n"
+            . $out
+            . 'EMC'
+            . "\n"
+        );
+    }
+
+    /**
+     * Draws a shaped run on one line of a page with the current font.
+     *
+     * Same as getShapedTextLine(). In tagged mode (PDF/UA, PDF/A level A) the content is
+     * also tagged. An explicit page is selected while drawing, and the previous page is
+     * selected again.
+     *
+     * See doc/SHAPED_TEXT.md.
+     *
+     * @param ShapedRun $run         Shaped run.
+     * @param int       $pid         Page index. Omit or set it to -1 for the current page ID.
+     * @param float     $posx        X position of the run start, in user units.
+     * @param float     $posy        Y position of the baseline, in user units.
+     * @param float     $strokewidth Stroke width.
+     * @param float     $rise        Text rise of the baseline.
+     * @param bool      $fill        If true fills the text.
+     * @param bool      $stroke      If true stroke the text.
+     * @param bool      $underline   If true underline the text.
+     * @param bool      $linethrough If true line through the text.
+     * @param bool      $overline    If true overline the text.
+     * @param bool      $clip        If true activate clipping mode.
+     *
+     * @throws PdfException if the current font does not encode its text as glyph indices.
+     * @throws \Com\Tecnick\Pdf\Font\Exception if a glyph index is outside the font.
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    public function addShapedTextLine(
+        ShapedRun $run,
+        int $pid = -1,
+        float $posx = 0,
+        float $posy = 0,
+        float $strokewidth = 0,
+        float $rise = 0,
+        bool $fill = true,
+        bool $stroke = false,
+        bool $underline = false,
+        bool $linethrough = false,
+        bool $overline = false,
+        bool $clip = false,
+    ): void {
+        $cpid = (int) $this->page->getPageId();
+        $tpid = $pid < 0 ? $cpid : $pid;
+        if ($tpid !== $cpid) {
+            $this->setCurrentPage($tpid);
+        }
+
+        try {
+            $out = $this->getShapedTextLine(
+                $run,
+                $posx,
+                $posy,
+                $strokewidth,
+                $rise,
+                $fill,
+                $stroke,
+                $underline,
+                $linethrough,
+                $overline,
+                $clip,
+            );
+            $this->page->addContent($this->tagPdfUaTextContent($out, $tpid), $tpid);
+        } finally {
+            if ($tpid !== $cpid) {
+                $this->setCurrentPage($cpid);
+            }
+        }
+    }
+
+    /**
+     * Returns the width of a shaped run drawn with the current font, in user units.
+     *
+     * The width is the sum of the horizontal advances, at the current font size and
+     * stretching.
+     *
+     * See doc/SHAPED_TEXT.md.
+     *
+     * @param ShapedRun $run Shaped run.
+     *
+     * @throws PdfException if the current font does not encode its text as glyph indices.
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    public function getShapedTextWidth(ShapedRun $run): float
+    {
+        $upem = $this->getShapedRunUnitsPerEm($run);
+        $curfont = $this->font->getCurrentFont();
+
+        return $this->toUnit(($run->getAdvance() * $curfont['size'] * $curfont['stretching']) / $upem);
+    }
+
+    /**
+     * Returns the text object of a shaped run and its decorations, with no ActualText.
+     *
+     * @param ShapedRun $run         Shaped run.
+     * @param float     $posx        X position of the run start, in user units.
+     * @param float     $posy        Y position of the baseline, in user units.
+     * @param float     $strokewidth Stroke width.
+     * @param float     $rise        Text rise of the baseline.
+     * @param bool      $fill        If true fills the text.
+     * @param bool      $stroke      If true stroke the text.
+     * @param bool      $underline   If true underline the text.
+     * @param bool      $linethrough If true line through the text.
+     * @param bool      $overline    If true overline the text.
+     * @param bool      $clip        If true activate clipping mode.
+     *
+     * @throws PdfException if the current font does not encode its text as glyph indices.
+     * @throws \Com\Tecnick\Pdf\Font\Exception if a glyph index is outside the font.
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getOutShapedTextLine(
+        ShapedRun $run,
+        float $posx,
+        float $posy,
+        float $strokewidth,
+        float $rise,
+        bool $fill,
+        bool $stroke,
+        bool $underline,
+        bool $linethrough,
+        bool $overline,
+        bool $clip,
+    ): string {
+        $upem = $this->getShapedRunUnitsPerEm($run);
+        $glyphs = $run->getGlyphs();
+        $widths = [];
+        foreach ($glyphs as $glyph) {
+            $widths[] = (float) $this->font->getCurrentGlyphWidth($glyph->gid);
+        }
+
+        $texts = $run->getGlyphTexts();
+        $codes = [];
+        foreach ($glyphs as $idx => $glyph) {
+            $codes[] = $this->getShapedGlyphCode($glyph->gid, $texts[$idx] ?? '');
+        }
+
+        $curfont = $this->font->getCurrentFont();
+        $this->bbox = $this->getNextBBoxList($this->bbox, [
+            'x' => $posx,
+            'y' => $posy - $this->toUnit($curfont['ascent']),
+            'w' => $this->toUnit(($run->getAdvance() * $curfont['size'] * $curfont['stretching']) / $upem),
+            'h' => $this->toUnit($curfont['height']),
+        ]);
+
+        return $this->getOutTextLineObject(
+            ShapedContent::getOperators($run, $codes, $widths, $upem, $curfont['size'], $this->toPoints($rise)),
+            $posx,
+            $posy,
+            $strokewidth,
+            0,
+            0,
+            0,
+            0,
+            $fill,
+            $stroke,
+            $underline,
+            $linethrough,
+            $overline,
+            $clip,
+        );
+    }
+
+    /**
+     * Returns the run units in one em of a shaped run drawn with the current font.
+     *
+     * @param ShapedRun $run Shaped run.
+     *
+     * @throws PdfException if the current font does not encode its text as glyph indices.
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getShapedRunUnitsPerEm(ShapedRun $run): float
+    {
+        if (!$this->font->isCurrentGidEncoded()) {
+            throw new PdfException('Shaped text needs a TrueTypeUnicode font that encodes its text as glyph indices');
+        }
+
+        $upem = $run->getUnitsPerEm();
+
+        return $upem > 0 ? $upem : (float) $this->font->getCurrentUnitsPerEm();
+    }
+
+    /**
+     * Records a glyph of a shaped run with its text and returns its character code,
+     * or null when the glyph is not shown.
+     *
+     * Glyph 0 (.notdef) is not shown when the active conformance mode forbids it.
+     *
+     * @param int    $gid  Glyph index.
+     * @param string $text UTF-8 text the glyph extracts as.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getShapedGlyphCode(int $gid, string $text): ?int
+    {
+        if ($gid === 0) {
+            if ($this->forbidsUnmappedGlyphs()) {
+                $this->addWarning(
+                    'The active conformance mode forbids a glyph with no Unicode mapping:'
+                    . ' the glyph 0 (.notdef) of a shaped run was not drawn',
+                );
+                return null;
+            }
+
+            return 0;
+        }
+
+        $ordarr = $text === '' ? [] : \array_values($this->uniconv->strToOrdArr($text));
+        $code = $this->font->addCurrentGlyph($gid, $ordarr);
+        if ($this->font->getCurrentCodeText($code) !== $ordarr) {
+            $this->addWarning(\sprintf(
+                'The current font has no free character code for another text of the glyph %d:'
+                . ' the glyph extracts as the text it was first recorded with',
+                $gid,
+            ));
+        }
+
+        return $code;
+    }
+
+    /**
      * Determine the paragraph base direction (RTL or LTR) from the logical
      * (pre-Bidi) codepoints: an explicit $forcedir wins, otherwise the first
      * strong character (UBA rules P2/P3) decides, otherwise the document
@@ -2605,6 +3559,10 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      * reordering, $bidi holds the embedding levels used to reorder each line
      * after line breaking (see getVisualLineOrdArr()).
      *
+     * The result is cached by getPreparedTextKey(). A cached result repeats the warnings
+     * raised when it was computed. The codepoints added to the font subset are not added
+     * again: the key holds the font key, and they are recorded on that font.
+     *
      * @param string          $txt      Clean text string to be processed.
      * @param array<int, int> $ordarr   Array of UTF-8 codepoints (integer values).
      * @param TTextDims $dim Array of dimensions
@@ -2634,17 +3592,154 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             return;
         }
 
+        $key = $this->getPreparedTextKey($txt, $forcedir);
+        $cached = $this->preparedText[$key] ?? null;
+        if ($cached !== null) {
+            [$txt, $ordarr, $dim, $baseRtl, $bidi, $warnings] = $cached;
+            foreach ($warnings as $warning) {
+                $this->addWarning($warning);
+            }
+
+            return;
+        }
+
+        $outer = $this->warningCapture;
+        $this->warningCapture = [];
+        try {
+            $this->buildPreparedText($txt, $ordarr, $dim, $forcedir, $baseRtl, $bidi);
+            $warnings = $this->warningCapture ?? [];
+        } finally {
+            $captured = $this->warningCapture ?? [];
+            $this->warningCapture = $outer === null ? null : [...$outer, ...$captured];
+        }
+
+        $this->storePreparedText($key, [$txt, $ordarr, $dim, $baseRtl, $bidi, $warnings]);
+    }
+
+    /**
+     * Store a prepareText() result. The cache is emptied before it exceeds
+     * PREPARED_TEXT_CACHE_SIZE entries or PREPARED_TEXT_CACHE_BYTES key bytes;
+     * a longer key is not stored.
+     *
+     * @param string $key Key from getPreparedTextKey().
+     * @param array{string, array<int, int>, TTextDims, bool, TBidiLevels, list<string>} $entry Result.
+     */
+    protected function storePreparedText(string $key, array $entry): void
+    {
+        $size = \strlen($key);
+        if ($size > self::PREPARED_TEXT_CACHE_BYTES) {
+            return;
+        }
+
+        if (
+            \count($this->preparedText) >= self::PREPARED_TEXT_CACHE_SIZE
+            || ($this->preparedTextBytes + $size) > self::PREPARED_TEXT_CACHE_BYTES
+        ) {
+            $this->resetPreparedTextCache();
+        }
+
+        $this->preparedText[$key] = $entry;
+        $this->preparedTextBytes += $size;
+    }
+
+    /**
+     * Empty the prepared text cache.
+     */
+    protected function resetPreparedTextCache(): void
+    {
+        $this->preparedText = [];
+        $this->preparedTextBytes = 0;
+    }
+
+    /**
+     * Record a conformance warning, ignoring duplicates, and add it to the active capture.
+     */
+    #[\Override]
+    protected function addWarning(string $message): void
+    {
+        if ($message !== '' && $this->warningCapture !== null) {
+            $this->warningCapture[] = $message;
+        }
+
+        parent::addWarning($message);
+    }
+
+    /**
+     * Returns the key of the prepareText() result: the text, the forced and default
+     * directions, the cleanup state, the Unicode mode, the unmapped glyph mode and the
+     * current font, size, spacing and stretching. The other settings that change the
+     * result clear the cache when they change.
+     *
+     * @param string $txt      Text to prepare.
+     * @param string $forcedir Forced direction.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getPreparedTextKey(string $txt, string $forcedir): string
+    {
+        $font = $this->font->getCurrentFont();
+        return (
+            $font['key']
+            . '|'
+            . $font['size']
+            . '|'
+            . $font['spacing']
+            . '|'
+            . $font['stretching']
+            . '|'
+            . $forcedir
+            . '|'
+            . ($this->rtl ? 'R' : 'L')
+            . ($this->isunicode ? 'U' : 'B')
+            . ($this->dropsUnmappedOrds() ? 'D' : 'K')
+            . $this->getTextCleanupKey()
+            . '|'
+            . $txt
+        );
+    }
+
+    /**
+     * Computes the prepareText() result.
+     *
+     * @param string          $txt      Text string to be processed.
+     * @param array<int, int> $ordarr   Out-param: codepoints in logical order.
+     * @param TTextDims       $dim      Out-param: dimensions.
+     * @param string          $forcedir If 'R' forces RTL, if 'L' forces LTR.
+     * @param bool            $baseRtl  Out-param: true when the paragraph base direction is RTL.
+     * @param TBidiLevels     $bidi     Out-param: Bidi levels of $ordarr.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function buildPreparedText(
+        string &$txt,
+        array &$ordarr,
+        array &$dim,
+        string $forcedir,
+        bool &$baseRtl,
+        array &$bidi,
+    ): void {
         $txt = $this->cleanupText($txt);
         /** @var array<int, int> $ordarr */
         $ordarr = \array_values($this->uniconv->strToOrdArr($txt));
 
         if ($this->isunicode && !$this->font->isCurrentByteFont()) {
             $baseRtl = $this->isOrdArrBaseRtl($ordarr, $forcedir);
-            $bidiobj = new Bidi($txt, null, $ordarr, $forcedir);
-            /** @var array<int, int> $ordarr */
-            $ordarr = \array_values($bidiobj->getLogicalOrdArray());
-            $bidi = $this->getTextBidiLevels($bidiobj);
-            [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->replaceUnicodeChars(...));
+            if (Bidi::isLtrIdentity($ordarr, $forcedir, true)) {
+                // the bidirectional algorithm would return the text with every level at 0
+                $ordarr = \array_values($this->replaceUnicodeChars($ordarr));
+            } else {
+                // the line break controls stay in the text, for the line breaking
+                $bidiobj = new Bidi($txt, null, $ordarr, $forcedir, true, true);
+                /** @var array<int, int> $ordarr */
+                $ordarr = \array_values($bidiobj->getLogicalOrdArray());
+                $bidi = $this->getPageAliasBidiLevels($ordarr, $this->getTextBidiLevels($bidiobj));
+                [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->replaceUnicodeChars(...));
+            }
+        }
+
+        if ($this->dropsUnmappedOrds()) {
+            [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->getLayoutOrdArr(...));
         }
 
         if ($this->hyphen_patterns !== []) {
@@ -2665,6 +3760,14 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         if ($this->autozerowidthbreaks) {
             [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->addOrdArrBreakPoints(...));
+        }
+
+        if ($this->ideographicbreaks) {
+            [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->addOrdArrIdeographicBreaks(...));
+        }
+
+        if ($this->hyphenbreaks) {
+            [$ordarr, $bidi] = $this->mapOrdArrByLevelRun($ordarr, $bidi, $this->addOrdArrHyphenBreaks(...));
         }
 
         $dim = $this->font->getOrdArrDims($ordarr);
@@ -2786,7 +3889,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      * Returns the code points of a line in visual order, ready to be rendered.
      *
      * A SOFT HYPHEN at the logical end of the line is rendered as a HYPHEN; the
-     * other SOFT HYPHEN and ZERO WIDTH SPACE code points are removed.
+     * other INVISIBLE_ORD code points are removed.
      *
      * @param array<int, int> $ordarr Code points of the paragraph in logical order.
      * @param TBidiLevels     $bidi   Bidi levels of $ordarr.
@@ -2807,13 +3910,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $line = $this->reorderOrdArr($line, $this->sliceBidiLevels($bidi, $pos, $chars));
 
-        return \array_values(\array_filter(
-            $line,
-            static fn(int $ord): bool => (
-                $ord !== UnicodeConstant::SOFT_HYPHEN
-                && $ord !== UnicodeConstant::ZERO_WIDTH_SPACE
-            ),
-        ));
+        return \array_values(\array_filter($line, static fn(int $ord): bool => !isset(self::INVISIBLE_ORD[$ord])));
     }
 
     /**
@@ -2944,34 +4041,14 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $dim = $this->removeNoBreakSplits($dim);
 
-        $dimTotWidth = $dim['totwidth'];
         $dimChars = $dim['chars'];
-        $dimSpaces = $dim['spaces'];
-        $dimTotSpaceWidth = $dim['totspacewidth'];
         $dimWords = $dim['words'];
         $split = $dim['split'];
 
-        $hasExplicitLineBreak = false;
-        foreach ($split as $splitData) {
-            if ($splitData['septype'] !== 'B') {
-                continue;
-            }
-
-            $hasExplicitLineBreak = true;
-            break;
-        }
-
-        if (!$hasExplicitLineBreak && $dimTotWidth <= ($line_width + self::LINE_FIT_EPSILON)) {
+        $single = $this->getSingleTextLine($dim, $line_width);
+        if ($single !== null) {
             // the input text fits in a single line
-            return [[
-                'pos' => 0,
-                'chars' => $dimChars,
-                'spaces' => $dimSpaces,
-                'septype' => 'BN',
-                'totwidth' => $dimTotWidth,
-                'totspacewidth' => $dimTotSpaceWidth,
-                'words' => $dimWords,
-            ]];
+            return [$single];
         }
 
         $lines = [];
@@ -2997,7 +4074,8 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 $curwidth += $soft_hyphen_width;
             }
 
-            $overline = $curwidth > ($line_width + self::LINE_FIT_EPSILON);
+            $lineSpacing = ($data['spaces'] - $prev_spaces) * $this->textSplitWordSpacing;
+            $overline = ($curwidth + $lineSpacing) > ($line_width + self::LINE_FIT_EPSILON);
 
             // The previous word can end the current line only when it is on it,
             // otherwise moving back would not advance the line start.
@@ -3010,17 +4088,29 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
                 // The current line is the one shortened by $poffset and has no word to
                 // leave behind, while the current word fits a full line: close the line
                 // empty so that the word is laid out at the full width.
-                $lines[] = [
-                    'pos' => $posstart,
-                    'chars' => 0,
-                    'spaces' => 0,
-                    'septype' => 'B',
-                    'totwidth' => 0.0,
-                    'totspacewidth' => 0.0,
-                    'words' => 0,
-                ];
+                $lines[] = $this->getEmptyTextLine($posstart);
                 $line_width = $pwidth;
                 $overline = false;
+            }
+
+            if ($overline && $prevdata === null && $this->wordbreakfallback) {
+                // No word to leave behind and the word does not fit a line: break it
+                // between two characters, at the widest prefix that fits each line.
+                $segend = (int) $data['pos'];
+                $sepextra = $data['ord'] === UnicodeConstant::SOFT_HYPHEN ? $soft_hyphen_width : 0.0;
+                $restwidth = $this->breakTextWordToLines(
+                    $ordarr,
+                    $lines,
+                    $posstart,
+                    $line_width,
+                    $pwidth,
+                    $segend,
+                    $sepextra,
+                    $curwidth,
+                );
+                $prev_totwidth = $dataTotWidth - ($restwidth - $sepextra);
+                $curwidth = $restwidth;
+                $overline = $curwidth > ($line_width + self::LINE_FIT_EPSILON);
             }
 
             if ($data['septype'] === 'B' || $overline) {
@@ -3071,28 +4161,271 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         if ($posstart < $dimChars) {
-            $lastWord = $dimWords - 1;
-            $last = $split[$lastWord] ?? null;
-            if ($last === null) {
-                return $lines;
-            }
-
-            $lastSpaces = (int) $last['spaces'];
-            $lastSepType = $last['septype'];
-            $lastTotWidth = $last['totwidth'];
-            $lastTotSpaceWidth = $last['totspacewidth'];
-            $lines[] = [
-                'pos' => $posstart,
-                'chars' => $dimChars - $posstart,
-                'spaces' => $lastSpaces - $prev_spaces,
-                'septype' => $lastSepType,
-                'totwidth' => $lastTotWidth - $prev_totwidth,
-                'totspacewidth' => $lastTotSpaceWidth - $prev_totspacewidth,
-                'words' => $dimWords - $prev_words,
-            ];
+            $this->addLastTextLine(
+                $lines,
+                $split,
+                $dimChars,
+                $dimWords,
+                $posstart,
+                $prev_spaces,
+                $prev_totwidth,
+                $prev_totspacewidth,
+                $prev_words,
+            );
         }
 
         return $lines;
+    }
+
+    /**
+     * Returns the metrics of the text as a single line when it fits the line width
+     * and has no explicit line break, or null.
+     *
+     * @param TTextDims $dim Text dimensions.
+     * @param float $line_width Width of the first line in internal points.
+     *
+     * @return ?TextLinePos
+     */
+    protected function getSingleTextLine(array $dim, float $line_width): ?array
+    {
+        $dimTotWidth = $dim['totwidth'];
+        $dimChars = $dim['chars'];
+        $dimSpaces = $dim['spaces'];
+        $dimTotSpaceWidth = $dim['totspacewidth'];
+        $dimWords = $dim['words'];
+        $split = $dim['split'];
+
+        $hasExplicitLineBreak = false;
+        foreach ($split as $splitData) {
+            if ($splitData['septype'] !== 'B') {
+                continue;
+            }
+
+            $hasExplicitLineBreak = true;
+            break;
+        }
+
+        $dimWidth = $dimTotWidth + ($dimSpaces * $this->textSplitWordSpacing);
+        if (!$hasExplicitLineBreak && $dimWidth <= ($line_width + self::LINE_FIT_EPSILON)) {
+            return [
+                'pos' => 0,
+                'chars' => $dimChars,
+                'spaces' => $dimSpaces,
+                'septype' => 'BN',
+                'totwidth' => $dimTotWidth,
+                'totspacewidth' => $dimTotSpaceWidth,
+                'words' => $dimWords,
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Returns the metrics of an empty line closed by a line break at the given position.
+     *
+     * @return TextLinePos
+     */
+    protected function getEmptyTextLine(int $pos): array
+    {
+        return [
+            'pos' => $pos,
+            'chars' => 0,
+            'spaces' => 0,
+            'septype' => 'B',
+            'totwidth' => 0.0,
+            'totspacewidth' => 0.0,
+            'words' => 0,
+        ];
+    }
+
+    /**
+     * Break a word that does not fit a line between two characters, adding a line
+     * at the widest prefix that fits each line, and return the width of the rest
+     * of the word.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints.
+     * @param array<int, TextLinePos> $lines Lines, extended.
+     * @param int $posstart Position of the line start, advanced.
+     * @param float $line_width Width of the current line in internal points, set to $pwidth.
+     * @param float $pwidth Max line width in internal points.
+     * @param int $segend Position of the word end.
+     * @param float $sepextra Width of the hyphen rendered at a soft hyphen break.
+     * @param float $curwidth Width of the word in internal points.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function breakTextWordToLines(
+        array $ordarr,
+        array &$lines,
+        int &$posstart,
+        float &$line_width,
+        float $pwidth,
+        int $segend,
+        float $sepextra,
+        float $curwidth,
+    ): float {
+        $restwidth = $curwidth;
+        while ($restwidth > ($line_width + self::LINE_FIT_EPSILON) && $posstart < $segend) {
+            $piece = $this->getOrdArrFittingPrefix($ordarr, $posstart, $segend, $line_width);
+            $lines[] = [
+                'pos' => $posstart,
+                'chars' => $piece['chars'],
+                'spaces' => 0,
+                'septype' => 'BN',
+                'totwidth' => $piece['width'],
+                'totspacewidth' => 0.0,
+                'words' => 0,
+            ];
+            $posstart += $piece['chars'];
+            $line_width = $pwidth;
+            $restwidth = $this->getOrdArrSliceWidth($ordarr, $posstart, $segend) + $sepextra;
+        }
+
+        return $restwidth;
+    }
+
+    /**
+     * Add the line of the text that follows the last line break.
+     *
+     * @param array<int, TextLinePos> $lines Lines, extended.
+     * @param array<int, TTextSplit> $split Word splits.
+     * @param int $dimChars Number of characters of the text.
+     * @param int $dimWords Number of words of the text.
+     * @param int $posstart Position of the line start.
+     * @param int $prev_spaces Number of spaces before the line.
+     * @param float $prev_totwidth Width before the line in internal points.
+     * @param float $prev_totspacewidth Space width before the line in internal points.
+     * @param int $prev_words Number of words before the line.
+     */
+    protected function addLastTextLine(
+        array &$lines,
+        array $split,
+        int $dimChars,
+        int $dimWords,
+        int $posstart,
+        int $prev_spaces,
+        float $prev_totwidth,
+        float $prev_totspacewidth,
+        int $prev_words,
+    ): void {
+        $lastWord = $dimWords - 1;
+        $last = $split[$lastWord] ?? null;
+        if ($last === null) {
+            return;
+        }
+
+        $lastSpaces = (int) $last['spaces'];
+        $lastSepType = $last['septype'];
+        $lastTotWidth = $last['totwidth'];
+        $lastTotSpaceWidth = $last['totspacewidth'];
+        $lines[] = [
+            'pos' => $posstart,
+            'chars' => $dimChars - $posstart,
+            'spaces' => $lastSpaces - $prev_spaces,
+            'septype' => $lastSepType,
+            'totwidth' => $lastTotWidth - $prev_totwidth,
+            'totspacewidth' => $lastTotSpaceWidth - $prev_totspacewidth,
+            'words' => $dimWords - $prev_words,
+        ];
+    }
+
+    /**
+     * Returns the width (internal points) of the code points from $start to $end
+     * (excluded) in the current font.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getOrdArrSliceWidth(array $ordarr, int $start, int $end): float
+    {
+        if ($end <= $start) {
+            return 0.0;
+        }
+
+        return $this->font->getOrdArrDims(\array_slice($ordarr, $start, $end - $start))['totwidth'];
+    }
+
+    /**
+     * Returns the number of code points and the width (internal points) of the longest
+     * part of the word from $start to $end (excluded) that fits $width and ends where
+     * isCharBreakAllowed() allows it. At least one character is taken, and at least one
+     * is left after it when the word has more than one.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @return array{chars: int, width: float}
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getOrdArrFittingPrefix(array $ordarr, int $start, int $end, float $width): array
+    {
+        $breaks = [];
+        $last = ($end - $start) > 1 ? $end - 1 : $end;
+        for ($pos = $start + 1; $pos <= $last; ++$pos) {
+            if ($pos !== $end && !$this->isCharBreakAllowed($ordarr[$pos - 1] ?? -1, $ordarr[$pos] ?? -1)) {
+                continue;
+            }
+
+            $breaks[] = $pos;
+        }
+
+        if ($breaks === []) {
+            return ['chars' => $end - $start, 'width' => $this->getOrdArrSliceWidth($ordarr, $start, $end)];
+        }
+
+        // The widths grow with the position: find the last break that fits.
+        $low = 0;
+        $high = \count($breaks) - 1;
+        $best = -1;
+        while ($low <= $high) {
+            $mid = \intdiv($low + $high, 2);
+            $pos = $breaks[$mid] ?? $end;
+            if ($this->getOrdArrSliceWidth($ordarr, $start, $pos) <= ($width + self::LINE_FIT_EPSILON)) {
+                $best = $mid;
+                $low = $mid + 1;
+                continue;
+            }
+
+            $high = $mid - 1;
+        }
+
+        $pos = $breaks[\max(0, $best)] ?? $end;
+
+        return ['chars' => $pos - $start, 'width' => $this->getOrdArrSliceWidth($ordarr, $start, $pos)];
+    }
+
+    /**
+     * Returns true when a word may be broken between the two code points without
+     * splitting a character: the second is not a combining mark, a joiner or an emoji
+     * modifier, and neither is a joiner or a no-break code point (word joiner, no-break
+     * spaces).
+     */
+    protected function isCharBreakAllowed(int $prev, int $ord): bool
+    {
+        foreach ([$prev, $ord] as $code) {
+            if (isset(self::JOINER_ORD[$code]) || isset(self::NO_BREAK_ORD[$code])) {
+                return false;
+            }
+        }
+
+        if ($ord >= 0x1_F3FB && $ord <= 0x1_F3FF) {
+            return false;
+        }
+
+        return !$this->isCombiningMarkOrd($ord);
+    }
+
+    /**
+     * Enable or disable the breaking of a word wider than the line between two
+     * characters. When disabled, such a word overflows the line. Enabled by default.
+     *
+     * @param bool $enabled
+     */
+    public function enableWordBreakFallback(bool $enabled): void
+    {
+        $this->wordbreakfallback = $enabled;
     }
 
     /**
@@ -3143,14 +4476,78 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $width = $width > 0 ? $width : 0;
         $curfont = $this->font->getCurrentFont();
+        $this->bbox = $this->getNextBBoxList($this->bbox, [
+            'x' => $posx,
+            'y' => $posy - $this->toUnit($curfont['ascent']),
+            'w' => $width,
+            'h' => $this->toUnit($curfont['height']),
+        ]);
+
+        $out = $this->getJustifiedString($txt, $ordarr, $dim, $width);
+
+        return $this->getOutTextLineObject(
+            $out,
+            $posx,
+            $posy,
+            $strokewidth,
+            $wordspacing,
+            $curfont['spacing'],
+            $leading,
+            $rise,
+            $fill,
+            $stroke,
+            $underline,
+            $linethrough,
+            $overline,
+            $clip,
+        );
+    }
+
+    /**
+     * Returns the text object of a line and its decorations.
+     *
+     * The decorations are drawn along the last bounding box.
+     *
+     * @param string $showing     Text showing operators.
+     * @param float  $posx        X position of the baseline start.
+     * @param float  $posy        Y position of the baseline.
+     * @param float  $strokewidth Stroke width.
+     * @param float  $wordspacing Word spacing.
+     * @param float  $charspacing Character spacing in points.
+     * @param float  $leading     Leading.
+     * @param float  $rise        Text rise.
+     * @param bool   $fill        If true fills the text.
+     * @param bool   $stroke      If true stroke the text.
+     * @param bool   $underline   If true underline the text.
+     * @param bool   $linethrough If true line through the text.
+     * @param bool   $overline    If true overline the text.
+     * @param bool   $clip        If true activate clipping mode.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Pdf\Page\Exception
+     */
+    protected function getOutTextLineObject(
+        string $showing,
+        float $posx,
+        float $posy,
+        float $strokewidth,
+        float $wordspacing,
+        float $charspacing,
+        float $leading,
+        float $rise,
+        bool $fill,
+        bool $stroke,
+        bool $underline,
+        bool $linethrough,
+        bool $overline,
+        bool $clip,
+    ): string {
+        $curfont = $this->font->getCurrentFont();
         /**
          * @var array{
-         *     ascent: float,
          *     fakestyle: string,
-         *     height: float,
          *     outraw: string,
          *     size: float,
-         *     spacing: float,
          *     stretching: float,
          *     ut: float,
          * } $curfont
@@ -3164,20 +4561,11 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             $strokewidth = \max($strokewidth, $this->toUnit($curfont['size'] / self::SYNTHETIC_BOLD_DIVISOR));
         }
 
-        $this->bbox[] = [
-            'x' => $posx,
-            'y' => $posy - $this->toUnit($curfont['ascent']),
-            'w' => $width,
-            'h' => $this->toUnit($curfont['height']),
-        ];
-
-        $out = $this->getJustifiedString($txt, $ordarr, $dim, $width);
-
         // The glyph origin sits on the baseline, so the shear leans the ascenders to the
         // right and the descenders to the left, as a real italic does.
         $out = $synth['shear'] === 0.0
-            ? $this->getOutTextPosXY($out, $posx, $posy, 'Td')
-            : $this->getOutTextPosMatrix($out, [
+            ? $this->getOutTextPosXY($showing, $posx, $posy, 'Td')
+            : $this->getOutTextPosMatrix($showing, [
                 1.0,
                 0.0,
                 $synth['shear'],
@@ -3190,7 +4578,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         $out = $this->getOutTextStateOperatorw($out, $this->toPoints($strokewidth), $stroke);
         $out = $this->getOutTextStateOperatorTr($out, $trmode);
         $out = $this->getOutTextStateOperatorTw($out, $this->toPoints($wordspacing));
-        $out = $this->getOutTextStateOperatorTc($out, $curfont['spacing']);
+        $out = $this->getOutTextStateOperatorTc($out, $charspacing);
         $out = $this->getOutTextStateOperatorTz($out, $curfont['stretching']);
         $out = $this->getOutTextStateOperatorTL($out, $this->toPoints($leading));
         $out = $this->getOutTextStateOperatorTs($out, $this->toPoints($rise));
@@ -3259,15 +4647,12 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      */
     public function getLastBBox(): array
     {
-        if ($this->bbox === []) {
+        $idx = \array_key_last($this->bbox);
+        if ($idx === null) {
             return self::BBOX_DEFAULT;
         }
-        $idx = \count($this->bbox) - 1;
-        $item = $this->bbox[$idx] ?? null;
-        if ($item !== null) {
-            return $item;
-        }
-        return self::BBOX_DEFAULT;
+
+        return $this->bbox[$idx];
     }
 
     /**
@@ -3277,15 +4662,12 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      */
     public function getLastTextBBox(): array
     {
-        if ($this->textbbox === []) {
+        $idx = \array_key_last($this->textbbox);
+        if ($idx === null) {
             return self::BBOX_DEFAULT;
         }
-        $idx = \count($this->textbbox) - 1;
-        $item = $this->textbbox[$idx] ?? null;
-        if ($item !== null) {
-            return $item;
-        }
-        return self::BBOX_DEFAULT;
+
+        return $this->textbbox[$idx];
     }
 
     /**
@@ -3295,15 +4677,12 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      */
     public function getLastCellBBox(): array
     {
-        if ($this->cellbbox === []) {
+        $idx = \array_key_last($this->cellbbox);
+        if ($idx === null) {
             return self::BBOX_DEFAULT;
         }
-        $idx = \count($this->cellbbox) - 1;
-        $item = $this->cellbbox[$idx] ?? null;
-        if ($item !== null) {
-            return $item;
-        }
-        return self::BBOX_DEFAULT;
+
+        return $this->cellbbox[$idx];
     }
 
     /**
@@ -3336,17 +4715,18 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     {
         $pwidth = $this->toPoints($width);
 
-        $this->bbox[] = $this->getLastBBox();
-        $bboxid = \array_key_last($this->bbox);
+        $this->bbox = $this->getNextBBoxList($this->bbox, $this->getLastBBox());
+        $bboxid = (int) \array_key_last($this->bbox);
+        // Mark IDs of the page number aliases written in this line.
+        $aliases = [];
 
         if (!$this->isunicode || $this->font->isCurrentByteFont()) {
             if ($this->isunicode) {
-                $latin = $this->uniconv->uniArrToLatinArr($ordarr);
-                /** @var array<int<0, 255>> $latin */
-                $txt = $this->uniconv->latinArrToStr($latin);
+                $txt = $this->getOutAliasEscapedStr($ordarr, $aliases);
+            } else {
+                $txt = $this->encrypt->escapeString($txt);
             }
-            $txt = $this->encrypt->escapeString($txt);
-            $txt = $this->getOutTextShowing($txt, 'Tj');
+            $txt = $this->getOutAliasTextShowing($txt, $aliases);
             if ($pwidth > 0) {
                 $spacesVal = (int) $dim['spaces'];
                 $spaces = $spacesVal !== 0 ? $spacesVal : 1;
@@ -3364,10 +4744,10 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
         }
 
         if ($pwidth <= 0) {
-            $txt = $this->encrypt->escapeString($this->getOutCompositeStr($ordarr));
+            $txt = $this->getOutAliasEscapedStr($ordarr, $aliases);
             $totWidth = $dim['totwidth'];
             $this->bbox[$bboxid]['w'] = $this->toUnit($totWidth);
-            return $this->getOutTextShowing($txt, 'Tj');
+            return $this->getOutAliasTextShowing($txt, $aliases);
         }
 
         $font = $this->font->getCurrentFont();
@@ -3406,12 +4786,365 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $parts = [];
         foreach ($chunks as $chunk) {
-            $parts[] = $this->encrypt->escapeString($this->getOutCompositeStr($chunk));
+            $parts[] = $this->getOutAliasEscapedStr($chunk, $aliases);
         }
 
         $txt = \implode(\sprintf(') %F (', $spacewidth), $parts);
 
-        return $this->getOutTextShowing($txt, 'TJ');
+        return $this->getOutAliasTextShowing($txt, $aliases, 'TJ');
+    }
+
+    /**
+     * Returns the escaped character codes of the given codepoints for the current font.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getOutEscapedStr(array $ordarr): string
+    {
+        if ($this->font->isCurrentByteFont()) {
+            $latin = $this->uniconv->uniArrToLatinArr($this->getOrdArrWithoutSelectors($ordarr));
+            /** @var array<int<0, 255>> $latin */
+            return $this->encrypt->escapeString($this->uniconv->latinArrToStr($latin));
+        }
+
+        return $this->encrypt->escapeString($this->getOutCompositeStr($ordarr));
+    }
+
+    /**
+     * Returns the escaped character codes of the given codepoints for the current font,
+     * with each page number alias written as a separate placeholder string operand:
+     * the string is closed before the placeholder and reopened after it.
+     *
+     * @param array<int, int> $ordarr  Array of UTF-8 codepoints (integer values).
+     * @param array<int, int> $aliases Mark IDs of the aliases, appended in place.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getOutAliasEscapedStr(array $ordarr, array &$aliases): string
+    {
+        $ordarr = \array_values($ordarr);
+        $out = '';
+        $start = 0;
+        foreach ($this->getPageAliasPositions($ordarr) as $pos => $kind) {
+            $len = \strlen(self::PAGE_ALIASES[$kind] ?? '');
+            $out .= $this->getOutEscapedStr(\array_slice($ordarr, $start, $pos - $start));
+            $mid = $this->addPageAliasMark($kind, \array_slice($ordarr, $pos, $len));
+            $aliases[] = $mid;
+            $out .= ')' . $this->getPageAliasMarkStr($mid) . '(';
+            $start = $pos + $len;
+        }
+
+        return $out . $this->getOutEscapedStr(\array_slice($ordarr, $start));
+    }
+
+    /**
+     * Returns the text showing operator for the escaped string: a TJ array when the
+     * string holds page number alias placeholders, otherwise the operator of $mode.
+     *
+     * @param string          $str     Escaped string, as returned by getOutAliasEscapedStr().
+     * @param array<int, int> $aliases Mark IDs of the aliases in the string.
+     * @param string          $mode    Text showing operator for a string without aliases.
+     */
+    protected function getOutAliasTextShowing(string $str, array $aliases, string $mode = 'Tj'): string
+    {
+        if ($aliases === []) {
+            return $this->getOutTextShowing($str, $mode);
+        }
+
+        // An escaped string never contains "()", so only the empty operands left
+        // around the placeholders are removed.
+        return '[' . $this->getPageAliasLineMark($aliases) . \str_replace('()', '', '(' . $str . ')') . '] TJ';
+    }
+
+    /**
+     * Returns the positions of the page number aliases in the codepoints.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values), with sequential keys.
+     *
+     * @return array<int, string> Alias kinds keyed by position, in ascending order.
+     */
+    protected function getPageAliasPositions(array $ordarr): array
+    {
+        $found = [];
+        foreach (self::PAGE_ALIASES as $kind => $alias) {
+            $ords = \array_map(\ord(...), \str_split($alias));
+            foreach (\array_keys($ordarr, $ords[0] ?? 0, true) as $pos) {
+                if (\array_slice($ordarr, (int) $pos, \count($ords)) !== $ords) {
+                    continue;
+                }
+
+                $found[(int) $pos] = $kind;
+            }
+        }
+
+        \ksort($found);
+
+        return $found;
+    }
+
+    /**
+     * Returns true when the text contains a page number alias.
+     */
+    protected function hasPageAlias(string $txt): bool
+    {
+        return \str_replace(self::PAGE_ALIASES, '', $txt) !== $txt;
+    }
+
+    /**
+     * Returns the Bidi levels with the characters of each page number alias at the
+     * level of its letters, so that the alias is one left-to-right run in visual order.
+     *
+     * @param array<int, int> $ordarr Code points in logical order, with sequential keys.
+     * @param TBidiLevels     $bidi   Bidi levels of $ordarr.
+     *
+     * @return TBidiLevels
+     */
+    protected function getPageAliasBidiLevels(array $ordarr, array $bidi): array
+    {
+        if ($bidi['level'] === []) {
+            return $bidi;
+        }
+
+        foreach ($this->getPageAliasPositions($ordarr) as $pos => $kind) {
+            $len = \strlen(self::PAGE_ALIASES[$kind] ?? '');
+            // The letters of the alias have the even level of a left-to-right run.
+            $level = \max(0, ...\array_slice($bidi['level'], $pos, $len));
+            for ($idx = $pos; $idx < ($pos + $len); ++$idx) {
+                $bidi['level'][$idx] = $level;
+            }
+        }
+
+        return $bidi;
+    }
+
+    /**
+     * Registers a page number alias written with the current font and returns its mark ID.
+     *
+     * The digits 0..9 are encoded with the current font, so that their glyphs are
+     * part of the font subset, widths and ToUnicode map.
+     *
+     * @param string          $kind   Alias kind: PN or PT.
+     * @param array<int, int> $ordarr Codepoints of the alias.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function addPageAliasMark(string $kind, array $ordarr): int
+    {
+        $font = $this->font->getCurrentFont();
+        $fkey = $font['key'];
+        $digits = $this->pageAliasDigits[$fkey] ?? [];
+        if ($digits === []) {
+            for ($digit = 0; $digit <= 9; ++$digit) {
+                $this->font->addSubsetChar($fkey, 0x30 + $digit);
+                $digits[$digit] = $this->getOutEscapedStr([0x30 + $digit]);
+            }
+
+            $this->pageAliasDigits[$fkey] = $digits;
+        }
+
+        // Widths in thousandths of the text space unit, as the TJ adjustments, with
+        // the character spacing applied after each glyph.
+        $stretching = $font['stretching'] > 0.0 ? $font['stretching'] : 1.0;
+        $size = $font['size'] > 0.0 ? $font['size'] : 1.0;
+        $scale = 1000 / ($size * $stretching);
+        $spacing = $font['spacing'] * $stretching;
+        $dwidth = [];
+        foreach ($digits as $digit => $code) {
+            $dwidth[$digit] = $code === '' ? 0.0 : ($this->font->getCharWidth(0x30 + $digit) + $spacing) * $scale;
+        }
+
+        $awidth = 0.0;
+        foreach ($ordarr as $ord) {
+            $awidth += ($this->font->getCharWidth($ord) + $spacing) * $scale;
+        }
+
+        $this->pageAliasMarks[] = [
+            'kind' => $kind,
+            'mode' => $this->textAliasAlign,
+            'digits' => $digits,
+            'dwidth' => $dwidth,
+            'awidth' => $awidth,
+            'literal' => $this->getOutEscapedStr($ordarr),
+            'aliases' => [],
+        ];
+
+        return (int) \array_key_last($this->pageAliasMarks);
+    }
+
+    /**
+     * Returns the placeholder mark that shifts a centered or right-aligned line by the
+     * width difference of its page number aliases, or an empty string.
+     *
+     * @param array<int, int> $aliases Mark IDs of the aliases in the line.
+     */
+    protected function getPageAliasLineMark(array $aliases): string
+    {
+        if ($this->textAliasAlign !== 'C' && $this->textAliasAlign !== 'R') {
+            return '';
+        }
+
+        $this->pageAliasMarks[] = [
+            'kind' => 'LINE',
+            'mode' => $this->textAliasAlign,
+            'digits' => [],
+            'dwidth' => [],
+            'awidth' => 0.0,
+            'literal' => '',
+            'aliases' => $aliases,
+        ];
+
+        return $this->getPageAliasMarkStr((int) \array_key_last($this->pageAliasMarks));
+    }
+
+    /**
+     * Returns the placeholder of an /ActualText value holding page number aliases.
+     *
+     * @param string $txt UTF-8 text.
+     */
+    protected function getPageAliasActualTextMark(string $txt): string
+    {
+        $this->pageAliasMarks[] = [
+            'kind' => 'TEXT',
+            'mode' => 'L',
+            'digits' => [],
+            'dwidth' => [],
+            'awidth' => 0.0,
+            'literal' => $txt,
+            'aliases' => [],
+        ];
+
+        return $this->getPageAliasMarkStr((int) \array_key_last($this->pageAliasMarks));
+    }
+
+    /**
+     * Returns the placeholder string operand of the given mark ID.
+     */
+    protected function getPageAliasMarkStr(int $tid): string
+    {
+        return self::PAGE_ALIAS_MARK . $tid . '\\#)';
+    }
+
+    /**
+     * Replaces the page number alias placeholders of a content with the page number and
+     * the total number of pages of its group, or with the alias text when the content
+     * belongs to no single page (e.g. a Form XObject).
+     *
+     * @param string $content   Content stream.
+     * @param int    $pagenum   Page number in the group, or -1 for the alias text.
+     * @param int    $pagetotal Number of pages in the group.
+     */
+    protected function resolvePageAliasMarks(string $content, int $pagenum = -1, int $pagetotal = -1): string
+    {
+        if (!\str_contains($content, self::PAGE_ALIAS_MARK)) {
+            return $content;
+        }
+
+        return (
+            \preg_replace_callback(
+                self::PAGE_ALIAS_MARK_REGEX,
+                /**
+                 * @param array<int|string, string> $match
+                 */
+                fn(array $match): string => $this->getPageAliasMarkValue(
+                    (int) ($match[1] ?? -1),
+                    $match[0] ?? '',
+                    $pagenum,
+                    $pagetotal,
+                ),
+                $content,
+            ) ?? $content
+        );
+    }
+
+    /**
+     * Returns the content that replaces a page number alias placeholder.
+     *
+     * @param int    $tid       Mark ID.
+     * @param string $mark      Placeholder, returned for an unknown mark ID.
+     * @param int    $pagenum   Page number in the group, or -1 for the alias text.
+     * @param int    $pagetotal Number of pages in the group.
+     */
+    protected function getPageAliasMarkValue(int $tid, string $mark, int $pagenum, int $pagetotal): string
+    {
+        $data = $this->pageAliasMarks[$tid] ?? null;
+        if ($data === null) {
+            return $mark;
+        }
+
+        if ($data['kind'] === 'TEXT') {
+            $txt = $data['literal'];
+            if ($pagenum >= 0) {
+                // The values follow the order of PAGE_ALIASES.
+                $txt = \str_replace(self::PAGE_ALIASES, [(string) $pagenum, (string) $pagetotal], $txt);
+            }
+
+            return $this->formatPdfUaActualText($txt);
+        }
+
+        if ($pagenum < 0) {
+            return $data['kind'] === 'LINE' ? '' : '(' . $data['literal'] . ')';
+        }
+
+        if ($data['kind'] === 'LINE') {
+            $shift = 0.0;
+            foreach ($data['aliases'] as $aid) {
+                $alias = $this->pageAliasMarks[$aid] ?? null;
+                if ($alias !== null) {
+                    $shift += $this->getPageAliasSlack($alias, $pagenum, $pagetotal);
+                }
+            }
+
+            $shift *= $data['mode'] === 'C' ? 0.5 : 1.0;
+            return \abs($shift) < self::LINE_FIT_EPSILON ? '' : \sprintf('%F ', -$shift);
+        }
+
+        $out = '';
+        foreach (\str_split($this->getPageAliasNumber($data['kind'], $pagenum, $pagetotal)) as $chr) {
+            $out .= $data['digits'][(int) $chr] ?? '';
+        }
+
+        $out = '(' . $out . ')';
+        if ($data['mode'] !== 'J') {
+            return $out;
+        }
+
+        $slack = $this->getPageAliasSlack($data, $pagenum, $pagetotal);
+        return \abs($slack) < self::LINE_FIT_EPSILON ? $out : \sprintf('%s %F ', $out, -$slack);
+    }
+
+    /**
+     * Returns the value of a page number alias as a decimal string.
+     *
+     * @param string $kind      Alias kind: PN or PT.
+     * @param int    $pagenum   Page number in the group.
+     * @param int    $pagetotal Number of pages in the group.
+     */
+    protected function getPageAliasNumber(string $kind, int $pagenum, int $pagetotal): string
+    {
+        return (string) ($kind === 'PT' ? $pagetotal : $pagenum);
+    }
+
+    /**
+     * Returns the width of a page number alias less the width of its value, in
+     * thousandths of the text space unit.
+     *
+     * @param TPageAliasMark $data      Alias mark data.
+     * @param int             $pagenum   Page number in the group.
+     * @param int             $pagetotal Number of pages in the group.
+     */
+    protected function getPageAliasSlack(array $data, int $pagenum, int $pagetotal): float
+    {
+        $width = 0.0;
+        foreach (\str_split($this->getPageAliasNumber($data['kind'], $pagenum, $pagetotal)) as $chr) {
+            $width += $data['dwidth'][(int) $chr] ?? 0.0;
+        }
+
+        return $data['awidth'] - $width;
     }
 
     /**
@@ -3432,7 +5165,23 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             return $this->font->ordArrToGidStr($this->getMappedOrdArr($ordarr));
         }
 
-        return $this->uniconv->toUTF16BE(\implode('', $this->uniconv->ordArrToChrArr($ordarr)));
+        return $this->uniconv->toUTF16BE(\implode(
+            '',
+            $this->uniconv->ordArrToChrArr($this->getOrdArrWithoutSelectors($ordarr)),
+        ));
+    }
+
+    /**
+     * Returns the given codepoints without the variation selectors, for the fonts that
+     * show no variation sequence: a selector takes no space and has no glyph of its own.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @return array<int, int>
+     */
+    protected function getOrdArrWithoutSelectors(array $ordarr): array
+    {
+        return \array_values(\array_filter($ordarr, static fn(int $ord): bool => !ObjFont::isVariationSelector($ord)));
     }
 
     /**
@@ -3455,24 +5204,95 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
             return $ordarr;
         }
 
+        return $this->dropUnmappedOrds($ordarr, false);
+    }
+
+    /**
+     * Returns true when the text layout drops the codepoints the current font has
+     * no glyph for: the active conformance mode forbids a .notdef reference and the
+     * current font is written with glyph indexes.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function dropsUnmappedOrds(): bool
+    {
+        return $this->forbidsUnmappedGlyphs() && $this->font->isCurrentGidEncoded();
+    }
+
+    /**
+     * Returns the given codepoints without the ones getMappedOrdArr() would drop,
+     * so the line layout measures only the drawn characters. Separators, invisible
+     * break controls and joiners are kept for the line breaking.
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @return array<int, int>
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function getLayoutOrdArr(array $ordarr): array
+    {
+        return $this->dropUnmappedOrds($ordarr, true);
+    }
+
+    /**
+     * Returns true when the codepoint is laid out even if the current font has no
+     * glyph for it: a variation selector, an invisible break control, a joiner or a
+     * whitespace, segment or paragraph separator.
+     */
+    protected function isLayoutOnlyOrd(int $ord): bool
+    {
+        if (ObjFont::isVariationSelector($ord) || isset(self::INVISIBLE_ORD[$ord]) || isset(self::JOINER_ORD[$ord])) {
+            return true;
+        }
+
+        $type = UnicodeType::getType($ord);
+
+        return $type === 'WS' || $type === 'S' || $type === 'B';
+    }
+
+    /**
+     * Returns true when getLayoutOrdArr() drops the codepoint: the current font has no
+     * glyph for it and isLayoutOnlyOrd() is false.
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function isDroppedLayoutOrd(int $ord): bool
+    {
+        return $this->font->getGidForOrd($ord) === 0 && !$this->isLayoutOnlyOrd($ord);
+    }
+
+    /**
+     * Returns the given codepoints without the ones the current font has no glyph for,
+     * and reports each dropped character through getWarnings().
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     * @param bool            $layout True to keep the codepoints of isLayoutOnlyOrd(),
+     *                                false to keep only the variation selectors.
+     *
+     * @return array<int, int>
+     *
+     * @throws \Com\Tecnick\Pdf\Font\Exception
+     */
+    protected function dropUnmappedOrds(array $ordarr, bool $layout): array
+    {
         $mapped = [];
-        $dropped = [];
         foreach ($ordarr as $ord) {
-            if ($this->font->getGidForOrd($ord) === 0) {
-                $dropped[] = \sprintf('U+%04X', $ord);
+            // a variation selector selects the glyph of its base character
+            if (
+                $layout
+                    ? $this->isDroppedLayoutOrd($ord)
+                    : $this->font->getGidForOrd($ord) === 0 && !ObjFont::isVariationSelector($ord)
+            ) {
+                $this->addWarning(\sprintf(
+                    'The active conformance mode forbids a glyph with no Unicode mapping: the current font has'
+                    . ' no glyph for the character U+%04X, which was dropped from the text',
+                    $ord,
+                ));
                 continue;
             }
 
             $mapped[] = $ord;
-        }
-
-        if ($dropped !== []) {
-            $this->addWarning(
-                'The active conformance mode forbids a glyph with no Unicode mapping: the current font has'
-                . ' no glyph for the character(s) '
-                . \implode(', ', \array_unique($dropped))
-                . ', which were dropped from the text',
-            );
         }
 
         return $mapped;
@@ -3671,6 +5491,8 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      */
     protected function getOutTextPosMatrix(string $raw, array $matrix = [1, 0, 0, 1, 0, 0]): string
     {
+        // @mago-expect analysis:redundant-condition-given-docblock-type
+        // @mago-expect analysis:docblock-type-contradiction
         if (\count($matrix) !== 6) {
             return '';
         }
@@ -3759,7 +5581,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         // extract the patterns part
         $matches = [];
-        if (\preg_match('/\\\\patterns\{([^\}]*+)\}/i', $data, $matches) !== 1) {
+        if (AsciiPattern::matchFolded('/\\\\patterns\{([^\}]*+)\}/', $data, $matches) !== 1) {
             throw new PdfException('Invalid hyphenation pattern section from file: ' . $file);
         }
 
@@ -3769,7 +5591,7 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
 
         $data = \trim(\substr($matches[0], 10, -1));
         // extract each pattern
-        $list = \preg_split('/[\s]+/', $data);
+        $list = \preg_split('/[\t\n\x0B\f\r ]+/', $data);
         if ($list === false) {
             throw new PdfException('Invalid hyphenation patterns from file: ' . $file);
         }
@@ -3803,10 +5625,12 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     public function setTexHyphenPatterns(array $patterns): void
     {
         $this->hyphen_patterns = $patterns;
+        $this->stringWidthCache = [];
+        $this->resetPreparedTextCache();
     }
 
     /**
-     * Converts a trailing SHY to a visible HYPHEN and removes the other SHY and ZWSP.
+     * Converts a trailing SHY to a visible HYPHEN and removes the other INVISIBLE_ORD code points.
      *
      * @param array<int, int> $ordarr The array of Unicode code points.
      *
@@ -3816,13 +5640,10 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     {
         $keeplast = false;
         $lastidx = \array_key_last($ordarr);
-        if ($lastidx !== null && isset($ordarr[$lastidx])) {
+        if ($lastidx !== null) {
             $keeplast = $ordarr[$lastidx] === UnicodeConstant::SOFT_HYPHEN;
         }
-        $retarr = \array_values(\array_filter(
-            $ordarr,
-            static fn($ord) => $ord !== UnicodeConstant::SOFT_HYPHEN && $ord !== UnicodeConstant::ZERO_WIDTH_SPACE,
-        ));
+        $retarr = \array_values(\array_filter($ordarr, static fn($ord) => !isset(self::INVISIBLE_ORD[$ord])));
         if ($keeplast) {
             $retarr[] = UnicodeConstant::HYPHEN;
         }
@@ -3874,6 +5695,232 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     public function enableZeroWidthBreakPoints(bool $enabled): void
     {
         $this->autozerowidthbreaks = $enabled;
+        $this->stringWidthCache = [];
+        $this->resetPreparedTextCache();
+    }
+
+    /**
+     * Enable or disable the line break opportunities around the ideographic characters
+     * (Chinese, Japanese and Korean text without spaces). Enabled by default.
+     *
+     * @param bool $enabled
+     */
+    public function enableIdeographicBreaks(bool $enabled): void
+    {
+        $this->ideographicbreaks = $enabled;
+        $this->stringWidthCache = [];
+        $this->resetPreparedTextCache();
+    }
+
+    /**
+     * Enable or disable the line break opportunities after the hyphens that join two
+     * letters (for example "well-|known"). Enabled by default.
+     *
+     * @param bool $enabled
+     */
+    public function enableHyphenBreaks(bool $enabled): void
+    {
+        $this->hyphenbreaks = $enabled;
+        $this->stringWidthCache = [];
+        $this->resetPreparedTextCache();
+    }
+
+    /**
+     * Add a ZERO-WIDTH-SPACE (U+200B) after each hyphen that joins two letters
+     * (see isHyphenBreak()).
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @return array<int, int>
+     */
+    protected function addOrdArrHyphenBreaks(array $ordarr): array
+    {
+        $ordarr = \array_values($ordarr);
+        $out = [];
+        foreach ($ordarr as $idx => $ord) {
+            $out[] = $ord;
+            if (isset(self::HYPHEN_BREAK_ORD[$ord]) && $this->isHyphenBreak($ordarr, $idx)) {
+                $out[] = UnicodeConstant::ZERO_WIDTH_SPACE;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Returns true when a line may break after the hyphen at the given position: the
+     * code point before it is a letter (through combining marks) and the one after it
+     * is a letter. There is no break after a word-initial hyphen, between digits, before
+     * a digit, or at the end of the text (UAX #14 rules LB20.1, LB21 and LB25).
+     *
+     * @param list<int> $ordarr Array of UTF-8 codepoints (integer values).
+     * @param int       $idx    Position of the hyphen.
+     */
+    protected function isHyphenBreak(array $ordarr, int $idx): bool
+    {
+        if (!$this->isLetterOrd($ordarr[$idx + 1] ?? -1)) {
+            return false;
+        }
+
+        for ($pos = $idx - 1; $pos >= 0; --$pos) {
+            $prev = $ordarr[$pos] ?? -1;
+            if (!$this->isCombiningMarkOrd($prev)) {
+                return $this->isLetterOrd($prev);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true when the code point is a letter (Unicode General Category L).
+     */
+    protected function isLetterOrd(int $ord): bool
+    {
+        $chr = $ord >= 0 ? \mb_chr($ord, 'UTF-8') : false;
+
+        return \is_string($chr) && \preg_match('/^\p{L}$/u', $chr) === 1;
+    }
+
+    /**
+     * Returns true when the code point is a combining mark (Unicode General Category M).
+     */
+    protected function isCombiningMarkOrd(int $ord): bool
+    {
+        $chr = $ord >= 0 ? \mb_chr($ord, 'UTF-8') : false;
+
+        return \is_string($chr) && \preg_match('/^\p{M}$/u', $chr) === 1;
+    }
+
+    /**
+     * Returns the position of the first automatic line break opportunity of the code
+     * points (the index of the code point a new line would start with): an ideographic
+     * break or a break after a hyphen joining two letters, or -1 when there is none.
+     *
+     * @param array<array-key, int> $ordarr Array of UTF-8 codepoints (integer values).
+     */
+    protected function getOrdArrFirstAutoBreak(array $ordarr): int
+    {
+        $ordarr = \array_values($ordarr);
+        $first = $this->getOrdArrFirstIdeographicBreak($ordarr);
+        if (!$this->hyphenbreaks) {
+            return $first;
+        }
+
+        $limit = $first > 0 ? $first : \count($ordarr);
+        for ($idx = 0; $idx < $limit; ++$idx) {
+            if (isset(self::HYPHEN_BREAK_ORD[$ordarr[$idx] ?? -1]) && $this->isHyphenBreak($ordarr, $idx)) {
+                return $idx + 1;
+            }
+        }
+
+        return $first;
+    }
+
+    /**
+     * Add a ZERO-WIDTH-SPACE (U+200B) at each line break opportunity around the
+     * ideographic characters (see isIdeographicBreak()).
+     *
+     * @param array<int, int> $ordarr Array of UTF-8 codepoints (integer values).
+     *
+     * @return array<int, int>
+     */
+    protected function addOrdArrIdeographicBreaks(array $ordarr): array
+    {
+        if ($ordarr === [] || \max($ordarr) < self::FIRST_IDEOGRAPHIC_ORD) {
+            return $ordarr;
+        }
+
+        $out = [];
+        $prev = -1;
+        $prevclass = '';
+        foreach ($ordarr as $ord) {
+            if ($prev >= 0 && UnicodeType::getType($ord) === 'NSM') {
+                // a combining mark belongs to the character before it
+                $out[] = $ord;
+                continue;
+            }
+
+            $class = LineBreak::getClass($ord);
+            if ($prev >= 0 && $this->isIdeographicBreak($prev, $prevclass, $ord, $class)) {
+                $out[] = UnicodeConstant::ZERO_WIDTH_SPACE;
+            }
+
+            $out[] = $ord;
+            $prev = $ord;
+            $prevclass = $class;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Returns the position of the first ideographic line break opportunity of the code
+     * points (the index of the code point a new line would start with), or -1 when there is
+     * none or the ideographic line breaks are disabled.
+     *
+     * @param array<array-key, int> $ordarr Array of UTF-8 codepoints (integer values).
+     */
+    protected function getOrdArrFirstIdeographicBreak(array $ordarr): int
+    {
+        $ordarr = \array_values($ordarr);
+        if (!$this->ideographicbreaks || $ordarr === [] || \max($ordarr) < self::FIRST_IDEOGRAPHIC_ORD) {
+            return -1;
+        }
+
+        $prev = -1;
+        $prevclass = '';
+        foreach ($ordarr as $idx => $ord) {
+            if ($prev >= 0 && UnicodeType::getType($ord) === 'NSM') {
+                continue;
+            }
+
+            $class = LineBreak::getClass($ord);
+            if ($prev >= 0 && $this->isIdeographicBreak($prev, $prevclass, $ord, $class)) {
+                return $idx;
+            }
+
+            $prev = $ord;
+            $prevclass = $class;
+        }
+
+        return -1;
+    }
+
+    /**
+     * Returns true when a line may break between two adjacent code points because one of
+     * them is ideographic (Line_Break ID, H2 or H3), unless the second may not start a
+     * line, the first may not end one, or either one is a space, a line break control,
+     * a joiner or a combining mark. A combining mark is compared through the character
+     * it belongs to.
+     *
+     * @param int    $prev      First code point.
+     * @param string $prevclass Line_Break class of the first code point (see LineBreak::getClass()).
+     * @param int    $ord       Second code point.
+     * @param string $class     Line_Break class of the second code point.
+     */
+    protected function isIdeographicBreak(int $prev, string $prevclass, int $ord, string $class): bool
+    {
+        if (!isset(self::IDEOGRAPHIC_CLASSES[$prevclass]) && !isset(self::IDEOGRAPHIC_CLASSES[$class])) {
+            return false;
+        }
+
+        if (isset(self::NO_LINE_START_CLASSES[$class]) || isset(self::NO_LINE_END_CLASSES[$prevclass])) {
+            return false;
+        }
+
+        foreach ([$prev, $ord] as $code) {
+            if (
+                isset(self::INVISIBLE_ORD[$code])
+                || isset(self::NO_BREAK_ORD[$code])
+                || isset(self::JOINER_ORD[$code])
+                || isset(self::NO_IDEOGRAPHIC_BREAK_TYPES[UnicodeType::getType($code)])
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -4151,6 +6198,14 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
     }
 
     /**
+     * Returns a key of the state that changes the output of cleanupText().
+     */
+    protected function getTextCleanupKey(): string
+    {
+        return '';
+    }
+
+    /**
      * Returns the string width in user units.
      *
      * @param string $str Input string to measure.
@@ -4162,9 +6217,35 @@ abstract class Text extends \Com\Tecnick\Pdf\Cell
      */
     protected function getStringWidth(string $str): float
     {
+        $font = $this->font->getCurrentFont();
+        $key =
+            $font['key']
+            . '|'
+            . $font['fakestyle']
+            . '|'
+            . $font['size']
+            . '|'
+            . $font['stretching']
+            . '|'
+            . $font['spacing']
+            . '|'
+            . $this->getTextCleanupKey()
+            . (int) $this->dropsUnmappedOrds()
+            . '|'
+            . $str;
+        if (isset($this->stringWidthCache[$key])) {
+            return $this->toUnit($this->stringWidthCache[$key]);
+        }
+
         $ordarr = [];
         $dim = self::DIM_DEFAULT;
         $this->prepareText($str, $ordarr, $dim);
+        if (\count($this->stringWidthCache) >= self::STRING_WIDTH_CACHE_SIZE) {
+            $this->stringWidthCache = [];
+        }
+
+        $this->stringWidthCache[$key] = $dim['totwidth'];
+
         return $this->toUnit($dim['totwidth']);
     }
 }

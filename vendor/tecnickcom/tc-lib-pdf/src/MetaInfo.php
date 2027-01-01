@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * MetaInfo.php
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -26,7 +25,6 @@ use Com\Tecnick\Pdf\Exception as PdfException;
  *
  * Meta Information PDF class
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -263,13 +261,16 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      * Sets the document modification date.
      *
      * Drives the Info dictionary /ModDate entry and the xmp:ModifyDate and
-     * xmp:MetadataDate XMP properties.
+     * xmp:MetadataDate XMP properties. It is also the /LastModified time of the
+     * pages added afterwards without an explicit 'time', including the pages added
+     * automatically by a page break.
      *
      * @param int|\DateTimeInterface $time Seconds since the Unix epoch, or a date object.
      */
     public function setDocModificationDate(int|\DateTimeInterface $time): static
     {
         $this->docmodtime = $time instanceof \DateTimeInterface ? $time->getTimestamp() : $time;
+        $this->page->setDefaultPageTime($this->docmodtime);
         return $this;
     }
 
@@ -412,10 +413,10 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      * @param string $iccfile    Path of the ICC profile to embed as /DestOutputProfile.
      *                           Subject to the same allowlist as every other local file
      *                           read: the path must be covered by the 'allowedPaths'
-     *                           entry of the constructor fileOptions. Note that setting
-     *                           'allowedPaths' replaces the package defaults, so the
-     *                           bundled font directory has to be listed again alongside
-     *                           the profile location.
+     *                           entry of the constructor fileOptions. Setting
+     *                           'allowedPaths' replaces the package defaults; the bundled
+     *                           sRGB profile and the tc-lib-pdf-font package fonts are
+     *                           read without it.
      * @param string $info       Human readable value of /Info. Defaults to $identifier.
      * @param string $registry   Value of /RegistryName.
      * @param string $condition  Human readable value of /OutputCondition.
@@ -726,22 +727,16 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
     /**
      * Escape a string for XML output in the XMP packet.
      *
-     * Invalid UTF-8 sequences and the control characters that XML 1.0 does not
-     * permit are removed before the markup characters (&lt; &gt; &amp;) are
-     * escaped, so that arbitrary caller input cannot make the metadata stream
-     * unparseable.
+     * Invalid UTF-8 sequences are replaced with U+FFFD and the control characters
+     * that XML 1.0 does not permit are removed before the markup characters
+     * (&lt; &gt; &amp;) are escaped, so that arbitrary caller input cannot make
+     * the metadata stream unparseable.
      *
      * @param string $str Input string to escape.
      */
     protected function getEscapedXML(string $str): string
     {
-        if (!\mb_check_encoding($str, 'UTF-8')) {
-            $substitute = \mb_substitute_character();
-            \mb_substitute_character(0xfffd);
-            $converted = \mb_convert_encoding($str, 'UTF-8', 'UTF-8');
-            \mb_substitute_character($substitute);
-            $str = \is_string($converted) ? $converted : '';
-        }
+        $str = $this->getValidUtf8($str);
 
         // XML 1.0 allows only tab, line feed, carriage return and code points >= 0x20.
         $stripped = \preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $str);
@@ -808,7 +803,7 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
 
         $this->checkCustomXMP($key, $xmp);
 
-        $current = $this->custom_xmp[$key] ?? '';
+        $current = $this->custom_xmp[$key];
         $this->custom_xmp[$key] = $replace || $current === '' ? $xmp : $current . "\n" . $xmp;
 
         return $this;
@@ -828,7 +823,7 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      */
     protected function checkCustomXMP(string $key, string $xmp): void
     {
-        if (\preg_match('/<!(?:DOCTYPE|ENTITY)/i', $xmp) === 1) {
+        if (AsciiPattern::matchFolded('/<!(?:doctype|entity)/', $xmp) === 1) {
             throw new PdfException(
                 'Custom XMP fragment for "' . $key . '" must not contain a DOCTYPE or ENTITY declaration',
             );
@@ -925,13 +920,6 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      */
     protected function getOutXMP(): string
     {
-        // XMP defines DocumentID as stable across the renditions of a document and
-        // InstanceID as unique to one saved instance, so the two differ.
-        $instanceid = $this->getFormattedUuid($this->fileid);
-        $documentid = $this->getFormattedUuid(
-            $this->documentid === '' ? \md5('document:' . $this->fileid) : $this->documentid,
-        );
-
         $xmp =
             '<?xpacket begin="'
             . $this->uniconv->chr(0xfeff)
@@ -943,7 +931,70 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . "\t"
             . '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
             . "\n"
-            . "\t\t"
+            . $this->getOutXMPDublinCore()
+            . $this->getOutXMPBasic()
+            . $this->getOutXMPPdf()
+            . $this->getOutXMPMediaManagement();
+
+        $xmp .= $this->getOutXMPConformance();
+
+        // XMP extension schemas
+        $xmp .= $this->getOutXMPExtensionSchemas();
+
+        $xmp .=
+            $this->custom_xmp['x:xmpmeta.rdf:RDF']
+            . "\n"
+            . "\t"
+            . '</rdf:RDF>'
+            . "\n"
+            . $this->custom_xmp['x:xmpmeta']
+            . "\n"
+            . '</x:xmpmeta>'
+            . "\n"
+            // A writable packet requires trailing padding for a reader to rewrite the
+            // metadata in place without moving the rest of the file. Without padding the
+            // packet is declared read-only.
+            . $this->getXMPPadding()
+            . ($this->xmppaddinglines > 0 ? '<?xpacket end="w"?>' : '<?xpacket end="r"?>');
+
+        $oid = ++$this->pon;
+        $this->objid['xmp'] = $oid;
+
+        // The metadata stream follows the document encryption unless /EncryptMetadata is false.
+        if ($this->encrypt->getEncryptionData()['EncryptMetadata']) {
+            $xmp = $this->encrypt->encryptString($xmp, $oid);
+        }
+
+        return (
+            $oid
+            . ' 0 obj'
+            . "\n"
+            . '<<'
+            . ' /Type /Metadata'
+            . ' /Subtype /XML'
+            . ' /Length '
+            . \strlen($xmp)
+            . ' >> stream'
+            . "\n"
+            . $xmp
+            . "\n"
+            . 'endstream'
+            . "\n"
+            . 'endobj'
+            . "\n"
+        );
+    }
+
+    /**
+     * Returns the Dublin Core schema of the XMP metadata: format, title, creator,
+     * description and keywords.
+     *
+     * @throws \Com\Tecnick\Unicode\Exception
+     */
+    protected function getOutXMPDublinCore(): string
+    {
+        return (
+            "\t\t"
             . '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'
             . "\n"
             . "\t\t\t"
@@ -956,7 +1007,17 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . "\t\t"
             . '</rdf:Description>'
             . "\n"
-            . "\t\t"
+        );
+    }
+
+    /**
+     * Returns the XMP basic schema of the XMP metadata: creation, modification and
+     * metadata dates and the creator tool.
+     */
+    protected function getOutXMPBasic(): string
+    {
+        return (
+            "\t\t"
             . '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">'
             . "\n"
             . "\t\t\t"
@@ -978,7 +1039,17 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . "\t\t"
             . '</rdf:Description>'
             . "\n"
-            . "\t\t"
+        );
+    }
+
+    /**
+     * Returns the Adobe PDF schema of the XMP metadata: keywords, producer and trapped
+     * state, which mirror the document information dictionary.
+     */
+    protected function getOutXMPPdf(): string
+    {
+        return (
+            "\t\t"
             . '<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">'
             . "\n"
             . $this->getOutXMPSimpleProperty('pdf:Keywords', $this->keywords)
@@ -997,7 +1068,24 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . "\t\t"
             . '</rdf:Description>'
             . "\n"
-            . "\t\t"
+        );
+    }
+
+    /**
+     * Returns the XMP media management schema of the XMP metadata: the document ID,
+     * stable across the renditions of a document, and the instance ID of this one.
+     */
+    protected function getOutXMPMediaManagement(): string
+    {
+        // XMP defines DocumentID as stable across the renditions of a document and
+        // InstanceID as unique to one saved instance, so the two differ.
+        $instanceid = $this->getFormattedUuid($this->fileid);
+        $documentid = $this->getFormattedUuid(
+            $this->documentid === '' ? \md5('document:' . $this->fileid) : $this->documentid,
+        );
+
+        return (
+            "\t\t"
             . '<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/">'
             . "\n"
             . "\t\t\t"
@@ -1012,8 +1100,17 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . "\n"
             . "\t\t"
             . '</rdf:Description>'
-            . "\n";
+            . "\n"
+        );
+    }
 
+    /**
+     * Returns the PDF/A, hybrid reference, PDF/UA and PDF/X identification schemas of
+     * the XMP metadata for the active conformance modes.
+     */
+    protected function getOutXMPConformance(): string
+    {
+        $xmp = '';
         if ($this->pdfa !== 0) {
             $xmp .=
                 '		<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'
@@ -1069,51 +1166,7 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
                 . "\n";
         }
 
-        // XMP extension schemas
-        $xmp .= $this->getOutXMPExtensionSchemas();
-
-        $xmp .=
-            $this->custom_xmp['x:xmpmeta.rdf:RDF']
-            . "\n"
-            . "\t"
-            . '</rdf:RDF>'
-            . "\n"
-            . $this->custom_xmp['x:xmpmeta']
-            . "\n"
-            . '</x:xmpmeta>'
-            . "\n"
-            // A writable packet requires trailing padding for a reader to rewrite the
-            // metadata in place without moving the rest of the file. Without padding the
-            // packet is declared read-only.
-            . $this->getXMPPadding()
-            . ($this->xmppaddinglines > 0 ? '<?xpacket end="w"?>' : '<?xpacket end="r"?>');
-
-        $oid = ++$this->pon;
-        $this->objid['xmp'] = $oid;
-
-        // The metadata stream follows the document encryption unless /EncryptMetadata is false.
-        if ($this->encrypt->getEncryptionData()['EncryptMetadata']) {
-            $xmp = $this->encrypt->encryptString($xmp, $oid);
-        }
-
-        return (
-            $oid
-            . ' 0 obj'
-            . "\n"
-            . '<<'
-            . ' /Type /Metadata'
-            . ' /Subtype /XML'
-            . ' /Length '
-            . \strlen($xmp)
-            . ' >> stream'
-            . "\n"
-            . $xmp
-            . "\n"
-            . 'endstream'
-            . "\n"
-            . 'endobj'
-            . "\n"
-        );
+        return $xmp;
     }
 
     /**
@@ -1214,33 +1267,7 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      */
     protected function getOutXMPAltProperty(string $name, string $value): string
     {
-        if ($value === '') {
-            return '';
-        }
-
-        return (
-            "\t\t\t"
-            . '<'
-            . $name
-            . '>'
-            . "\n"
-            . "\t\t\t\t"
-            . '<rdf:Alt>'
-            . "\n"
-            . "\t\t\t\t\t"
-            . '<rdf:li xml:lang="x-default">'
-            . $this->getEscapedXML($value)
-            . '</rdf:li>'
-            . "\n"
-            . "\t\t\t\t"
-            . '</rdf:Alt>'
-            . "\n"
-            . "\t\t\t"
-            . '</'
-            . $name
-            . '>'
-            . "\n"
-        );
+        return $this->getOutXMPArrayProperty($name, $value, 'rdf:Alt', '<rdf:li xml:lang="x-default">');
     }
 
     /**
@@ -1250,6 +1277,19 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      * @param string $value Property value.
      */
     protected function getOutXMPSeqProperty(string $name, string $value): string
+    {
+        return $this->getOutXMPArrayProperty($name, $value, 'rdf:Seq', '<rdf:li>');
+    }
+
+    /**
+     * Returns an XMP property holding a one-item RDF array, or an empty string when unset.
+     *
+     * @param string $name      Qualified property name.
+     * @param string $value     Property value.
+     * @param string $container RDF array element name.
+     * @param string $litag     Opening tag of the array item.
+     */
+    protected function getOutXMPArrayProperty(string $name, string $value, string $container, string $litag): string
     {
         if ($value === '') {
             return '';
@@ -1262,15 +1302,19 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
             . '>'
             . "\n"
             . "\t\t\t\t"
-            . '<rdf:Seq>'
+            . '<'
+            . $container
+            . '>'
             . "\n"
             . "\t\t\t\t\t"
-            . '<rdf:li>'
+            . $litag
             . $this->getEscapedXML($value)
             . '</rdf:li>'
             . "\n"
             . "\t\t\t\t"
-            . '</rdf:Seq>'
+            . '</'
+            . $container
+            . '>'
             . "\n"
             . "\t\t\t"
             . '</'
@@ -1318,7 +1362,7 @@ abstract class MetaInfo extends \Com\Tecnick\Pdf\HTML
      */
     protected function getOutXMPKeywordItems(): string
     {
-        $keywords = \preg_split('/\s+/', \trim($this->keywords), -1, PREG_SPLIT_NO_EMPTY);
+        $keywords = \preg_split('/[\t\n\x0B\f\r ]+/', \trim($this->keywords), -1, PREG_SPLIT_NO_EMPTY);
         if ($keywords === false || $keywords === []) {
             return '';
         }

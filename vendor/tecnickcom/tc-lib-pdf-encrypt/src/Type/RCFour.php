@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * RCFour.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfEncrypt
  * @author    Nicola Asuni <info@tecnick.com>
@@ -25,7 +24,6 @@ use Com\Tecnick\Pdf\Encrypt\Exception as EncException;
  *
  * RC4 is the standard encryption algorithm used in PDF format
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfEncrypt
  * @author    Nicola Asuni <info@tecnick.com>
@@ -143,7 +141,7 @@ class RCFour
             $posb = ($posb + $val) & 255;
             $rc4[$posa] = $rc4[$posb] ?? 0;
             $rc4[$posb] = $val;
-            $chunk[] = $rc4[(($rc4[$posa] ?? 0) + $val) & 255] ?? 0;
+            $chunk[] = $rc4[($rc4[$posa] + $val) & 255] ?? 0;
             if (\count($chunk) === self::CHUNKSIZE) {
                 $keystream .= \pack('C*', ...$chunk);
                 $chunk = [];

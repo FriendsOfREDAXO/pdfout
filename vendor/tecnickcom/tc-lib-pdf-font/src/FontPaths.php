@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * FontPaths.php
  *
- * @since     2026-06-08
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -18,14 +17,13 @@ declare(strict_types=1);
 
 namespace Com\Tecnick\Pdf\Font;
 
-use Com\Tecnick\File\Dir;
+use Com\Tecnick\File\File as ObjFile;
 
 /**
  * Com\Tecnick\Pdf\Font\FontPaths
  *
  * Shared font paths rooted at the library base directory.
  *
- * @since     2026-06-08
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -47,6 +45,18 @@ class FontPaths
      * Canonical K_PATH_FONTS directory, set once it resolves to an existing directory.
      */
     private static string $configPath = '';
+
+    /**
+     * File helper confined to the package font directories, created on first use.
+     */
+    private static ?ObjFile $packageHelper = null;
+
+    /**
+     * Allowlist of $packageHelper.
+     *
+     * @var array<string>
+     */
+    private static array $packageHelperRoots = [];
 
     /**
      * Returns the K_PATH_FONTS value, or an empty string when it is undefined or empty.
@@ -91,13 +101,12 @@ class FontPaths
             return '';
         }
 
-        $dirobj = new Dir();
         $kpathfonts = self::getConfigPath();
         // directories to search, most specific first
         $dirs = \array_unique([
             $fontdir,
             $kpathfonts,
-            $dirobj->findParentDir('fonts', __DIR__),
+            ...self::getPackagePaths(),
             '.',
         ]);
         foreach ($dirs as $dir) {
@@ -113,6 +122,104 @@ class FontPaths
         }
 
         return '';
+    }
+
+    /**
+     * Returns the canonical package font directories: the input directory (getInputPath())
+     * and the generated font set (getOutputPath()).
+     *
+     * Directories that do not exist or resolve to a filesystem root are left out.
+     *
+     * @return array<string> Directory paths without a trailing separator.
+     */
+    public static function getPackagePaths(): array
+    {
+        $paths = [];
+        foreach ([static::getInputPath(), static::getOutputPath()] as $path) {
+            $real = \realpath($path);
+            if ($real === false || !\is_dir($real) || \dirname($real) === $real) {
+                continue;
+            }
+
+            $paths[] = $real;
+        }
+
+        return \array_values(\array_unique($paths));
+    }
+
+    /**
+     * Returns true when the file is inside a package font directory.
+     *
+     * The check is made by a file helper whose allowlist is getPackagePaths().
+     *
+     * @param string $file File path.
+     */
+    public static function isPackageFile(string $file): bool
+    {
+        $helper = self::getPackageHelper();
+
+        return $helper !== null && $helper->isAllowedFile($file);
+    }
+
+    /**
+     * Reads a font file.
+     *
+     * A file inside a package font directory is read through a file helper whose
+     * allowlist is getPackagePaths(); any other file is read through $fileHelper.
+     *
+     * @internal
+     *
+     * @param ObjFile|null $fileHelper File helper for files outside the package font directories.
+     * @param string       $file       Font file path.
+     * @param bool         $remote     Allow $fileHelper to read a URL.
+     *
+     * @return string|false File content, or false when the file cannot be read.
+     *
+     * @throws \Com\Tecnick\File\Exception when a remote transfer is aborted.
+     */
+    public static function readFontFile(?ObjFile $fileHelper, string $file, bool $remote = false): string|false
+    {
+        $helper = self::getFileHelper($fileHelper, $file);
+        if ($helper === null) {
+            return false;
+        }
+
+        // a file of a package font directory is always local
+        return $remote && $helper === $fileHelper ? $helper->getFileData($file) : $helper->getLocalFileData($file);
+    }
+
+    /**
+     * Returns the file helper that reads a font file: the helper confined to the package
+     * font directories for a file inside them, otherwise $fileHelper.
+     *
+     * @internal
+     *
+     * @param ObjFile|null $fileHelper File helper for files outside the package font directories.
+     * @param string       $file       Font file path.
+     */
+    public static function getFileHelper(?ObjFile $fileHelper, string $file): ?ObjFile
+    {
+        $helper = self::getPackageHelper();
+        return $helper !== null && $helper->isAllowedFile($file) ? $helper : $fileHelper;
+    }
+
+    /**
+     * Returns the file helper confined to the package font directories, or null when none
+     * of them exists.
+     */
+    private static function getPackageHelper(): ?ObjFile
+    {
+        $roots = self::getPackagePaths();
+        if ($roots === []) {
+            return null;
+        }
+
+        if (self::$packageHelper === null || self::$packageHelperRoots !== $roots) {
+            self::$packageHelper = new ObjFile(allowedPaths: $roots);
+            self::$packageHelperRoots = $roots;
+        }
+
+        return self::$packageHelper;
     }
 
     /**

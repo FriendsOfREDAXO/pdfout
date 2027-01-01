@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Config.php
  *
- * @since     2026-07-15
  * @category  Library
  * @package   PdfSign
  * @author    Nicola Asuni <info@tecnick.com>
@@ -30,7 +29,6 @@ use Com\Tecnick\Pdf\Sign\Exception;
  * transport fields (host, timeout, credentials, CA file, peer verification)
  * are consumed by the caller-provided transport.
  *
- * @since     2026-07-15
  * @category  Library
  * @package   PdfSign
  * @author    Nicola Asuni <info@tecnick.com>
@@ -64,7 +62,7 @@ final class Config
      * It gates the TSA endpoint a host supplies and the OCSP and CRL URLs
      * Ltv\ValidationMaterial reads out of a certificate extension.
      */
-    public const URL_PATTERN = '~^https?://[^\x00-\x20\x7F/?#]+(?:[/?#][^\x00-\x20\x7F]*)?\z~i';
+    public const URL_PATTERN = '~^[Hh][Tt][Tt][Pp][Ss]?://[^\x00-\x20\x7F/?#]+(?:[/?#][^\x00-\x20\x7F]*)?\z~';
 
     /**
      * Selected message-imprint digest algorithm (one of the DigestAlgorithm

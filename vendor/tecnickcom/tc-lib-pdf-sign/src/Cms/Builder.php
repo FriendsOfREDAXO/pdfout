@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Builder.php
  *
- * @since     2026-07-15
  * @category  Library
  * @package   PdfSign
  * @author    Nicola Asuni <info@tecnick.com>
@@ -39,7 +38,6 @@ use OpenSSLAsymmetricKey;
  * has to sign for a given SigningRequest, and buildFromSignature() turns those plus the
  * signature into the CMS. sign() is implemented over both.
  *
- * @since     2026-07-15
  * @category  Library
  * @package   PdfSign
  * @author    Nicola Asuni <info@tecnick.com>
@@ -373,7 +371,7 @@ final class Builder
     private function signatureAlgorithm(OpenSSLAsymmetricKey $publicKey, string $ecdsaOid): array
     {
         $details = \openssl_pkey_get_details($publicKey);
-        $type = $details !== false ? $details['type'] ?? -1 : -1;
+        $type = $details !== false ? $details['type'] : -1;
 
         if ($type === OPENSSL_KEYTYPE_RSA) {
             return [SignatureVerifier::OID_RSA_ENCRYPTION, true];

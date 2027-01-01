@@ -122,6 +122,7 @@ Ausnahmen: `InvalidArgumentException` bei ungültigen Eingaben (kein PDF, Seite 
 | `Certificate::fromP12(string $file, string $password = '')` | PKCS#12 (.p12/.pfx) |
 | `Certificate::fromPem(string $certFile, ?string $keyFile = null, string $password = '')` | PEM, Schlüssel getrennt oder in derselben Datei |
 | `Certificate::fromFile(string $file, string $password = '')` | nach Dateiendung |
+| `Certificate::createSelfSigned(string $file, string $password, string $commonName, string $organization = '', string $email = '', int $days = 365)` | selbstsigniertes Test-Zertifikat als .p12 erzeugen (nur für Entwicklung) |
 | `commonName()`, `validTo()` | Angaben aus dem Zertifikat |
 
 Zertifikat und Schlüssel werden beim Laden geprüft (passen sie zusammen?).

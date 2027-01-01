@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Web.php
  *
- * @since     2015-02-21
  * @category  Library
  * @package   Color
  * @author    Nicola Asuni <info@tecnick.com>
@@ -27,7 +26,6 @@ use Com\Tecnick\Color\Exception as ColorException;
  *
  * Extension point: getColorObj(). Every other public method is final.
  *
- * @since     2015-02-21
  * @category  Library
  * @package   Color
  * @author    Nicola Asuni <info@tecnick.com>
@@ -405,7 +403,7 @@ class Web extends \Com\Tecnick\Color\Css implements ColorParserInterface
             return $this->getColorObjFromJs($color);
         }
 
-        $rex = '/^(t|g|rgba|rgb|hsla|hsl|cmyka|cmyk|lab)\s*[\(]/';
+        $rex = '/^(t|g|rgba|rgb|hsla|hsl|cmyka|cmyk|lab)[\t\n\x0B\f\r ]*[\(]/';
         $col = $this->tryMatchColor($rex, $color);
         if ($col !== []) {
             return $this->getColorObjFromCss($col[1] ?? '', $color);

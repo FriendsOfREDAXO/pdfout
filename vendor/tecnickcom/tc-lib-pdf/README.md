@@ -98,6 +98,7 @@ The runnable examples in [examples/index.md](examples/index.md) cover the equiva
 - Text hyphenation, stretching, and letter-spacing (tracking)
 - Language-aware TeX hyphenation patterns and optional zero-width breakpoints
 - Text rendering modes: fill, stroke, and clipping
+- Drawing of text shaped by an external OpenType shaping engine, with extractable text ([doc/SHAPED_TEXT.md](doc/SHAPED_TEXT.md))
 - Automatic line breaks, page breaks, and justification
 
 ### Layout & Content
@@ -108,6 +109,7 @@ The runnable examples in [examples/index.md](examples/index.md) cover the equiva
 - Headers, footers, and common page content
 - Bookmarks, named destinations, and table of contents
 - Automatic page numbering and page groups
+- **Page labels** shown by viewers in place of the physical page numbers (decimal, roman or letter numbering, prefix, first number), set with the `label` page data or `$pdf->page->setLabel()`
 - Full page box control (Media/Crop/Bleed/Trim/Art), page reordering, and viewer preferences
 - **Per-page transparency group control** via `setPageTransparencyGroup()`: `'auto'` (default) emits the page transparency `/Group` only on pages that use transparency, `'always'` emits it on every page, `'never'` omits it
 
@@ -116,7 +118,7 @@ The runnable examples in [examples/index.md](examples/index.md) cover the equiva
 - Extended image format handling via GD (`GD`, `GD2`, `GD2PART`, `GIF`, `JPEG`, `PNG`, `BMP`, `XBM`, `XPM`, `WBMP`, `TIFF`, `ICO`, `PSD`, `IFF`, `SWC`)
 - Geometric graphics and 2D transformations
 - Linear and radial gradients, Coons patch mesh gradients, crop marks, and registration bars
-- **JPEG and PNG ICC profiles**, grayscale/RGB/CMYK/spot colors, transparencies, and overprint control
+- **JPEG and PNG ICC profiles**, grayscale/RGB/CMYK/spot colors, transparencies, and overprint control (`/OP`, `/op` and `/OPM` through `$pdf->graph->getOverprint()`, see [E053_spot_overprint_proof.php](examples/E053_spot_overprint_proof.php))
 
 ### Security & Standards
 - Password and certificate-based document encryption (RC4 and AES, up to 256-bit)
@@ -163,6 +165,7 @@ Optional PHP extensions: `gd`, `zlib`.
 
 Feature-specific prerequisites:
 
+- The `gd` extension is needed only to import images that require a conversion (resizing, alpha channel extraction, and formats other than JPEG and PNG) and for raster (PNG) barcodes; without it those features throw an exception naming the extension.
 - Digital signatures, timestamps, and LTV require signing certificates and keys, plus any TSA or revocation endpoint the configuration references.
 - `make preflight` runs external validation tools when they are installed.
 
@@ -265,6 +268,7 @@ Then open <http://localhost:8971/E000_overview.php>.
 Focused guides in the `doc/` directory:
 
 - Font setup, custom fonts, and third-party font licenses: [doc/FONTS.md](doc/FONTS.md)
+- Shaped text from an external OpenType shaping engine (`ShapedRun`, `getShapedTextLine()`): [doc/SHAPED_TEXT.md](doc/SHAPED_TEXT.md)
 - ICC profile details: [doc/ICC_PROFILE.md](doc/ICC_PROFILE.md)
 - PDF import API, examples, and fidelity notes: [doc/PDF_IMPORT.md](doc/PDF_IMPORT.md)
 - Remote resources and `fileOptions` (`allowedHosts`, `allowedPaths`, `markupAllowedPaths`, cURL policy): [doc/REMOTE_RESOURCES.md](doc/REMOTE_RESOURCES.md)

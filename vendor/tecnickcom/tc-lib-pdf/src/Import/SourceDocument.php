@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * SourceDocument.php
  *
- * @since     2026-05-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -26,7 +25,6 @@ use Com\Tecnick\Pdf\Parser\Parser;
  *
  * Wraps a parsed source PDF document and provides access to its objects and trailer.
  *
- * @since     2026-05-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -178,20 +176,24 @@ class SourceDocument
         /** @var array<string, bool|int> $parserCfg */
         $parserCfg = ['decode_streams' => false];
         foreach (['ignore_filter_errors', 'decode_streams', 'strict_limits'] as $key) {
-            if (!isset($cfg[$key]) || !\is_bool($cfg[$key])) {
+            /** @var mixed $value */
+            $value = $cfg[$key] ?? null;
+            if (!\is_bool($value)) {
                 continue;
             }
 
-            $parserCfg[$key] = $cfg[$key];
+            $parserCfg[$key] = $value;
         }
 
         // the parser clamps each limit with its own rule, so the value is passed through as given
         foreach (['max_stream_size', 'max_resolution_depth', 'max_nesting_depth'] as $key) {
-            if (!isset($cfg[$key]) || !\is_int($cfg[$key])) {
+            /** @var mixed $value */
+            $value = $cfg[$key] ?? null;
+            if (!\is_int($value)) {
                 continue;
             }
 
-            $parserCfg[$key] = $cfg[$key];
+            $parserCfg[$key] = $value;
         }
 
         return $parserCfg;
@@ -292,7 +294,10 @@ class SourceDocument
     {
         $refStr = \trim($refStr);
         $mtch = [];
-        if (\preg_match('/^(\d+)\s+(\d+)\s+R$/', $refStr, $mtch) === 1 && isset($mtch[1], $mtch[2])) {
+        if (
+            \preg_match('/^(\d+)[\t\n\x0B\f\r ]+(\d+)[\t\n\x0B\f\r ]+R$/', $refStr, $mtch) === 1
+            && isset($mtch[1], $mtch[2])
+        ) {
             return $mtch[1] . '_' . $mtch[2];
         }
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Cell.php
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -23,7 +22,6 @@ namespace Com\Tecnick\Pdf;
  *
  * Cell PDF data
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -387,54 +385,6 @@ abstract class Cell extends \Com\Tecnick\Pdf\Base
     }
 
     /**
-     * Returns the top Y coordinate of the cell wrapping the text.
-     *
-     * @param float     $txty    Text baseline top Y coordinate in internal points.
-     * @param float     $cellpheight Cell height in internal points.
-     * @param float     $txtpheight  Text height in internal points.
-     * @param string    $align   Text vertical alignment inside the cell:
-     *                           - T=top;
-     *                           - C=center;
-     *                           - B=bottom;
-     *                           - A=center-on-font-ascent;
-     *                           - L=center-on-font-baseline;
-     *                           - D=center-on-font-descent.
-     * @param ?TCellDef $cell    Optional to overwrite cell parameters for padding, margin etc.
-     *                           The margin and padding values are in points.
-     *
-     * @throws \Com\Tecnick\Pdf\Font\Exception
-     */
-    protected function cellVPosFromText(
-        float $txty,
-        float $cellpheight,
-        float $txtpheight = 0,
-        string $align = 'C',
-        ?array $cell = null,
-    ): float {
-        return $txty + $this->cellTextVAlign($cellpheight, $txtpheight, $align, $cell);
-    }
-
-    /**
-     * Returns the left X coordinate of the cell wrapping the text.
-     *
-     * @param float     $txtx      Text left X coordinate in internal points.
-     * @param float     $pwidth    Cell width in internal points.
-     * @param float     $txtpwidth Text width in internal points.
-     * @param string    $align     Text horizontal alignment inside the cell: L=left; C=center; R=right.
-     * @param ?TCellDef $cell      Optional to overwrite cell parameters for padding, margin etc.
-     *                             The margin and padding values are in points.
-     */
-    protected function cellHPosFromText(
-        float $txtx,
-        float $pwidth,
-        float $txtpwidth,
-        string $align = 'L',
-        ?array $cell = null,
-    ): float {
-        return $txtx - $this->cellTextHAlign($pwidth, $txtpwidth, $align, $cell);
-    }
-
-    /**
      * Returns the top Y coordinate of the text inside the cell.
      *
      * @param float     $pnty    Cell top Y coordinate in internal points.
@@ -653,26 +603,18 @@ abstract class Cell extends \Com\Tecnick\Pdf\Base
         $adj = isset($styles['all']['lineWidth'])
             ? $this->toPoints($styles['all']['lineWidth'] * $cell['borderpos'])
             : 0.0;
-        $adjx = isset($styles['3']['lineWidth'])
-            ? $this->toPoints($styles['3']['lineWidth'] * $cell['borderpos'])
-            : $adj;
-        $adjy = isset($styles['0']['lineWidth'])
-            ? $this->toPoints($styles['0']['lineWidth'] * $cell['borderpos'])
-            : $adj;
-        $adjw =
-            $adjx
-            + (
-                isset($styles['1']['lineWidth'])
-                    ? $this->toPoints($styles['1']['lineWidth'] * $cell['borderpos'])
-                    : $adj
-            );
-        $adjh =
-            $adjy
-            + (
-                isset($styles['2']['lineWidth'])
-                    ? $this->toPoints($styles['2']['lineWidth'] * $cell['borderpos'])
-                    : $adj
-            );
+        $sideadj = [$adj, $adj, $adj, $adj];
+        foreach ([0, 1, 2, 3] as $side) {
+            $linewidth = $styles[$side]['lineWidth'] ?? null;
+            if ($linewidth !== null) {
+                $sideadj[$side] = $this->toPoints($linewidth * $cell['borderpos']);
+            }
+        }
+
+        $adjx = $sideadj[3];
+        $adjy = $sideadj[0];
+        $adjw = $adjx + $sideadj[1];
+        $adjh = $adjy + $sideadj[2];
 
         // draw only sides with a positive stroke width;
         // PDF "0 w" is a hairline stroke, not "no border".

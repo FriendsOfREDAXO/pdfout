@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Font.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -24,7 +23,6 @@ use Com\Tecnick\Pdf\Font\Exception as FontException;
 /**
  * Com\Tecnick\Pdf\Font\Font
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -81,7 +79,7 @@ class Font extends \Com\Tecnick\Pdf\Font\Load
         }
 
         $ifile = \trim($ifile);
-        if ($ifile !== '' && !$this->fileHelper->isAllowedFile($ifile)) {
+        if ($ifile !== '' && !FontPaths::isPackageFile($ifile) && !$this->fileHelper->isAllowedFile($ifile)) {
             throw new FontException('Invalid font ifile: ' . $ifile);
         }
 

@@ -87,6 +87,64 @@ final class Certificate
         return self::fromFile($addon->getDataPath('certificates/' . $name), $password ?? (string) $addon->getConfig('default_certificate_password', ''));
     }
 
+    /**
+     * Selbstsigniertes Test-Zertifikat als PKCS#12-Datei erzeugen (nur mit der PHP-Erweiterung openssl,
+     * ohne externe Programme).
+     *
+     * @throws InvalidArgumentException bei ungültigen Angaben
+     * @throws \RuntimeException wenn OpenSSL das Zertifikat nicht erzeugen oder speichern kann
+     */
+    public static function createSelfSigned(
+        string $file,
+        string $password,
+        string $commonName,
+        string $organization = '',
+        string $email = '',
+        int $days = 365,
+        string $locality = 'Test',
+    ): void {
+        if ('' === $password) {
+            throw new InvalidArgumentException('Bitte ein Passwort angeben.');
+        }
+        if ('' !== $email && false === filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Ungültige E-Mail-Adresse.');
+        }
+        if ($days < 1 || $days > 3650) {
+            throw new InvalidArgumentException('Ungültige Laufzeit.');
+        }
+
+        $clean = static fn (string $value): string => mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]/u', '', $value)), 0, 64);
+        $dn = array_filter([
+            'countryName' => 'DE',
+            'stateOrProvinceName' => $clean($locality),
+            'localityName' => $clean($locality),
+            'organizationName' => $clean($organization),
+            'organizationalUnitName' => 'PDFOut',
+            'commonName' => $clean($commonName),
+            'emailAddress' => $email,
+        ], static fn (string $value): bool => '' !== $value);
+        if (!isset($dn['commonName'])) {
+            throw new InvalidArgumentException('Bitte einen Namen (Common Name) angeben.');
+        }
+
+        $options = ['digest_alg' => 'sha256', 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+        $key = openssl_pkey_new($options);
+        if (false === $key) {
+            throw new \RuntimeException('Privater Schlüssel konnte nicht erzeugt werden: ' . self::opensslError());
+        }
+        $csr = openssl_csr_new($dn, $key, $options);
+        if (false === $csr || true === $csr) {
+            throw new \RuntimeException('Zertifikatsanfrage konnte nicht erzeugt werden: ' . self::opensslError());
+        }
+        $certificate = openssl_csr_sign($csr, null, $key, $days, $options, random_int(1, PHP_INT_MAX));
+        if (false === $certificate) {
+            throw new \RuntimeException('Zertifikat konnte nicht signiert werden: ' . self::opensslError());
+        }
+        if (!openssl_pkcs12_export_to_file($certificate, $file, $key, $password)) {
+            throw new \RuntimeException('PKCS#12-Datei konnte nicht gespeichert werden: ' . self::opensslError());
+        }
+    }
+
     /** Name aus dem Zertifikat (CN) */
     public function commonName(): string
     {
@@ -105,6 +163,15 @@ final class Certificate
     public function chainBundle(): ?string
     {
         return [] === $this->chain ? null : implode("\n", $this->chain);
+    }
+
+    private static function opensslError(): string
+    {
+        $messages = [];
+        while (false !== ($message = openssl_error_string())) {
+            $messages[] = $message;
+        }
+        return [] === $messages ? 'unbekannter Fehler' : implode('; ', $messages);
     }
 
     private static function read(string $file): string

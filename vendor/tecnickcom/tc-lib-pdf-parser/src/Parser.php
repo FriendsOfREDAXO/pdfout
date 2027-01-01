@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Parser.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfParser
  * @author    Nicola Asuni <info@tecnick.com>
@@ -27,7 +26,6 @@ use Com\Tecnick\Pdf\Parser\LimitException as PPLimitException;
  *
  * PHP class for parsing PDF documents.
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfParser
  * @author    Nicola Asuni <info@tecnick.com>
@@ -741,7 +739,7 @@ class Parser extends \Com\Tecnick\Pdf\Parser\Process\Xref
     private function readObjectStreamIndex(string $decodedData, int $n, int $first): ?array
     {
         $header = \substr($decodedData, 0, $first);
-        $meta = \preg_split('/\s+/', \trim($header));
+        $meta = \preg_split('/[\t\n\x0B\f\r ]+/', \trim($header));
         if (!\is_array($meta) || \count($meta) < (2 * $n)) {
             return null;
         }

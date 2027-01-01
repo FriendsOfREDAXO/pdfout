@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Postnet.php
  *
- * @since       2015-02-21
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -26,7 +25,6 @@ use Com\Tecnick\Barcode\Exception as BarcodeException;
  * Postnet Barcode type class
  * POSTNET
  *
- * @since       2015-02-21
  * @category    Library
  * @package     Barcode
  * @author      Nicola Asuni <info@tecnick.com>
@@ -97,7 +95,7 @@ class Postnet extends \Com\Tecnick\Barcode\Type\Linear
      */
     protected function formatCode(): void
     {
-        $code = \preg_replace('/[-\s]+/', '', $this->code);
+        $code = \preg_replace('/[-\t\n\x0B\f\r ]+/', '', $this->code);
         if ($code === null) {
             throw new BarcodeException('Code not valid');
         }

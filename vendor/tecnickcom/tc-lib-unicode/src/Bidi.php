@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Bidi.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   Unicode
  * @author    Nicola Asuni <info@tecnick.com>
@@ -38,13 +37,14 @@ use Com\Tecnick\Unicode\Exception as UnicodeException;
  * the resolved levels is also available, to reorder each line after line breaking.
  * https://www.unicode.org/reports/tr9/
  *
- * @since     2015-07-13
  * @category  Library
  * @package   Unicode
  * @author    Nicola Asuni <info@tecnick.com>
  * @copyright 2011-2026 Nicola Asuni - Tecnick.com LTD
  * @license   https://www.gnu.org/copyleft/lesser.html GNU-LGPL v3 (see LICENSE)
  * @link      https://github.com/tecnickcom/tc-lib-unicode
+ *
+ * @phpstan-import-type CharData from \Com\Tecnick\Unicode\Bidi\Shaping\Arabic
  */
 class Bidi
 {
@@ -69,6 +69,90 @@ class Bidi
      * (ZWJ, ZWNJ, ZWNBSP, SOFT HYPHEN and most of the control characters)
      */
     public const CONTAINS_REMOVED = 8;
+
+    /**
+     * Characters of bidi class BN that control line breaking and that are kept in the
+     * logical output when the constructor is called with $keepbreaks set to true:
+     * SOFT HYPHEN, ZERO WIDTH SPACE, WORD JOINER and ZERO WIDTH NO-BREAK SPACE.
+     *
+     * @var array<int, true>
+     */
+    public const LINE_BREAK_CONTROLS = [
+        0x00AD => true,
+        0x200B => true,
+        0x2060 => true,
+        0xFEFF => true,
+    ];
+
+    /**
+     * Codepoints below LOW_LIMIT have no bidi class R, AL or AN and are not explicit
+     * formatting characters.
+     */
+    public const LOW_LIMIT = 0x0590;
+
+    /**
+     * Codepoints of bidi class BN below LOW_LIMIT.
+     *
+     * @var array<int, true>
+     */
+    public const LOW_BN = [
+        0x0000 => true,
+        0x0001 => true,
+        0x0002 => true,
+        0x0003 => true,
+        0x0004 => true,
+        0x0005 => true,
+        0x0006 => true,
+        0x0007 => true,
+        0x0008 => true,
+        0x000E => true,
+        0x000F => true,
+        0x0010 => true,
+        0x0011 => true,
+        0x0012 => true,
+        0x0013 => true,
+        0x0014 => true,
+        0x0015 => true,
+        0x0016 => true,
+        0x0017 => true,
+        0x0018 => true,
+        0x0019 => true,
+        0x001A => true,
+        0x001B => true,
+        0x007F => true,
+        0x0080 => true,
+        0x0081 => true,
+        0x0082 => true,
+        0x0083 => true,
+        0x0084 => true,
+        0x0086 => true,
+        0x0087 => true,
+        0x0088 => true,
+        0x0089 => true,
+        0x008A => true,
+        0x008B => true,
+        0x008C => true,
+        0x008D => true,
+        0x008E => true,
+        0x008F => true,
+        0x0090 => true,
+        0x0091 => true,
+        0x0092 => true,
+        0x0093 => true,
+        0x0094 => true,
+        0x0095 => true,
+        0x0096 => true,
+        0x0097 => true,
+        0x0098 => true,
+        0x0099 => true,
+        0x009A => true,
+        0x009B => true,
+        0x009C => true,
+        0x009D => true,
+        0x009E => true,
+        0x009F => true,
+        0x00AD => true,
+    ];
 
     /**
      * String to process
@@ -144,8 +228,14 @@ class Bidi
      * @param ?array<int>  $ordarr   Array of UTF-8 codepoints (if empty it will be generated from $str or $chrarr)
      * @param string|TextDirection $forcedir If 'R' forces RTL, if 'L' forces LTR ('' auto), or a TextDirection case
      * @param bool   $shaping  If true enable the shaping algorithm
+     * @param bool   $keepbreaks If true the LINE_BREAK_CONTROLS characters are kept in the
+     *                           logical output (getLogicalOrdArray()), each with the level of
+     *                           the character before it, or the paragraph level at the start.
+     *                           They take no part in the resolution of the levels.
      *
      * @throws UnicodeException
+     *
+     * @mago-expect lint:excessive-parameter-list
      */
     public function __construct(
         ?string $str = null,
@@ -153,6 +243,7 @@ class Bidi
         ?array $ordarr = null,
         string|TextDirection $forcedir = '',
         bool $shaping = true,
+        bool $keepbreaks = false,
     ) {
         if ($str === null && ($chrarr === null || $chrarr === []) && ($ordarr === null || $ordarr === [])) {
             throw new UnicodeException('empty input');
@@ -160,7 +251,7 @@ class Bidi
 
         $this->conv = new Convert();
         $this->setInput($str, $chrarr, $ordarr, $forcedir);
-        $this->scanInput();
+        $this->scanInput($keepbreaks);
 
         // The algorithm is the identity on left-to-right text with nothing for rule X9 to
         // remove: the explicit formatting characters and the characters of bidi class BN
@@ -178,7 +269,7 @@ class Bidi
             return;
         }
 
-        $this->process($shaping && $this->isArabic());
+        $this->process($shaping && $this->isArabic(), $keepbreaks);
     }
 
     /**
@@ -229,33 +320,81 @@ class Bidi
     /**
      * Classify the input once into the content flags used to decide whether the
      * bidirectional algorithm and the shaping have to run.
+     *
+     * @param bool $keepbreaks True if the LINE_BREAK_CONTROLS characters are kept.
      */
-    protected function scanInput(): void
+    protected function scanInput(bool $keepbreaks = false): void
     {
-        foreach ($this->ordarr as $ord) {
+        $this->content |= self::getContentFlags($this->ordarr, $keepbreaks, false);
+    }
+
+    /**
+     * Returns true when the Bidirectional Algorithm leaves the input unchanged: no
+     * forced right-to-left direction, no right-to-left characters, no explicit
+     * formatting characters and no characters that rule X9 removes. The constructor
+     * returns the input with all levels set to 0 in this case.
+     *
+     * @param array<int> $ordarr Array of UTF-8 codepoints.
+     * @param string|TextDirection $forcedir If 'R' forces RTL, if 'L' forces LTR ('' auto), or a TextDirection case.
+     * @param bool $keepbreaks True if the LINE_BREAK_CONTROLS characters are kept.
+     */
+    public static function isLtrIdentity(
+        array $ordarr,
+        string|TextDirection $forcedir = '',
+        bool $keepbreaks = false,
+    ): bool {
+        if (TextDirection::fromLoose($forcedir) === TextDirection::Rtl) {
+            return false;
+        }
+
+        return self::getContentFlags($ordarr, $keepbreaks, true) === 0;
+    }
+
+    /**
+     * Returns the content flags of the codepoints, as a combination of the CONTAINS_*
+     * constants.
+     *
+     * @param array<int> $ordarr Array of UTF-8 codepoints.
+     * @param bool $keepbreaks True if the LINE_BREAK_CONTROLS characters are kept.
+     * @param bool $first True to return at the first flag found.
+     */
+    protected static function getContentFlags(array $ordarr, bool $keepbreaks, bool $first): int
+    {
+        $flags = 0;
+        foreach ($ordarr as $ord) {
+            if ($ord < self::LOW_LIMIT) {
+                if (isset(self::LOW_BN[$ord]) && !($keepbreaks && isset(self::LINE_BREAK_CONTROLS[$ord]))) {
+                    $flags |= self::CONTAINS_REMOVED;
+                    if ($first) {
+                        return $flags;
+                    }
+                }
+
+                continue;
+            }
+
             if (
                 $ord >= UniConstant::LRE && $ord <= UniConstant::RLO
                 || $ord >= UniConstant::LRI && $ord <= UniConstant::PDI
             ) {
-                $this->content |= self::CONTAINS_FORMATTING;
-                continue;
+                $flags |= self::CONTAINS_FORMATTING;
+            } else {
+                $type = UniType::getType($ord);
+                if ($type === 'AL' || $type === 'AN') {
+                    $flags |= self::CONTAINS_ARABIC | self::CONTAINS_RTL;
+                } elseif ($type === 'R') {
+                    $flags |= self::CONTAINS_RTL;
+                } elseif ($type === 'BN' && !($keepbreaks && isset(self::LINE_BREAK_CONTROLS[$ord]))) {
+                    $flags |= self::CONTAINS_REMOVED;
+                }
             }
 
-            $type = UniType::getType($ord);
-            if ($type === 'AL' || $type === 'AN') {
-                $this->content |= self::CONTAINS_ARABIC | self::CONTAINS_RTL;
-                continue;
-            }
-
-            if ($type === 'R') {
-                $this->content |= self::CONTAINS_RTL;
-                continue;
-            }
-
-            if ($type === 'BN') {
-                $this->content |= self::CONTAINS_REMOVED;
+            if ($first && $flags !== 0) {
+                return $flags;
             }
         }
+
+        return $flags;
     }
 
     /**
@@ -425,10 +564,11 @@ class Bidi
      * Process the string
      *
      * @param bool $shaping If true apply the Arabic shaping
+     * @param bool $keepbreaks True to keep the LINE_BREAK_CONTROLS characters
      *
      * @SuppressWarnings("PHPMD.CyclomaticComplexity")
      */
-    protected function process(bool $shaping): void
+    protected function process(bool $shaping, bool $keepbreaks = false): void
     {
         // split the text into separate paragraphs.
         $paragraph = $this->getParagraphs();
@@ -467,11 +607,7 @@ class Bidi
 
             // logical order, before the L rules
             \usort($chardata, static fn($apos, $bpos): int => $apos['pos'] - $bpos['pos']);
-            foreach ($chardata as $chardatum) {
-                $this->logical['ord'][] = $chardatum['char'];
-                $this->logical['level'][] = $chardatum['level'];
-                $this->logical['pel'][] = $pel;
-            }
+            $this->addLogicalChars($par, $chardata, $pel, $keepbreaks);
 
             $stepl = new StepL($chardata, $pel, $maxlevel);
             $chardata = $stepl->getChrData();
@@ -494,6 +630,56 @@ class Bidi
             $this->logical['level'][] = $pel;
             $this->logical['pel'][] = $pel;
         }
+    }
+
+    /**
+     * Append the characters of a paragraph to the logical output, with the kept line
+     * break controls inserted back at their positions.
+     *
+     * @param array<int> $par      Paragraph codepoints.
+     * @param array<int, CharData> $chardata Resolved characters in logical order.
+     * @param int        $pel      Paragraph embedding level.
+     * @param bool       $keepbreaks True to insert the kept line break controls.
+     */
+    protected function addLogicalChars(array $par, array $chardata, int $pel, bool $keepbreaks): void
+    {
+        $kept = [];
+        if ($keepbreaks) {
+            foreach ($par as $pos => $ord) {
+                if (!isset(self::LINE_BREAK_CONTROLS[$ord])) {
+                    continue;
+                }
+
+                $kept[] = [$pos, $ord];
+            }
+        }
+
+        $level = $pel;
+        $next = 0;
+        foreach ($chardata as $chardatum) {
+            while (isset($kept[$next]) && $kept[$next][0] < $chardatum['pos']) {
+                $this->addLogicalChar($kept[$next][1], $level, $pel);
+                ++$next;
+            }
+
+            $this->addLogicalChar($chardatum['char'], $chardatum['level'], $pel);
+            $level = $chardatum['level'];
+        }
+
+        while (isset($kept[$next])) {
+            $this->addLogicalChar($kept[$next][1], $level, $pel);
+            ++$next;
+        }
+    }
+
+    /**
+     * Append one character to the logical output.
+     */
+    protected function addLogicalChar(int $ord, int $level, int $pel): void
+    {
+        $this->logical['ord'][] = $ord;
+        $this->logical['level'][] = $level;
+        $this->logical['pel'][] = $pel;
     }
 
     /**
