@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Png.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfImage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -24,7 +23,6 @@ use Com\Tecnick\Pdf\Image\Exception as ImageException;
 /**
  * Com\Tecnick\Pdf\Image\Import\Png
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfImage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -365,11 +363,9 @@ class Png implements ImageImportInterface
         $data['trns'] = $this->getTrnsValues($data, $trns);
 
         // a palette entry that is neither opaque nor fully transparent cannot
-        // be expressed as a /Mask range, so the image is re-encoded and split
-        // into a plain image and a soft mask
-        if ($data['colspace'] === 'Indexed' && $this->hasPartialAlpha($data['trns'])) {
-            $data['recode'] = true;
-        }
+        // be expressed as a /Mask range, so the image is split into a plain
+        // image and a soft mask
+        $data['splitalpha'] = $data['colspace'] === 'Indexed' && $this->hasPartialAlpha($data['trns']);
 
         return $data;
     }

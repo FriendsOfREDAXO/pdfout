@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Box.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfPage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -24,7 +23,6 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
 /**
  * Com\Tecnick\Pdf\Page\Box
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfPage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -141,6 +139,18 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
  *            'SS': float,
  *        }
  *
+ * @phpstan-type PageLabelInput array{
+ *            'style'?: string,
+ *            'prefix'?: string|int|float,
+ *            'start'?: int|float|string,
+ *        }
+ *
+ * @phpstan-type PageLabelData array{
+ *            'style': string,
+ *            'prefix': string,
+ *            'start': int,
+ *        }
+ *
  * @phpstan-type PageData array{
  *        'annotrefs': array<int,int>,
  *        'autobreak': bool,
@@ -156,6 +166,7 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
  *        'format': string,
  *        'group': int,
  *        'height': float,
+ *        'label'?: PageLabelData,
  *        'margin': PageMarginData,
  *        'n': int,
  *        'num': int,
@@ -187,6 +198,7 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
  *        'format'?: string,
  *        'group'?: int,
  *        'height'?: float,
+ *        'label'?: PageLabelInput,
  *        'margin'?: array{
  *            'booklet'?: bool,
  *            'CB'?: float,
@@ -317,7 +329,7 @@ abstract class Box extends \Com\Tecnick\Pdf\Page\Mode
             throw new PageException('unknown page box type: ' . $type);
         }
 
-        $dims[$type] = $this->orderBoxCorners([
+        $dims[$type] = self::orderBoxCorners([
             'llx' => $llx,
             'lly' => $lly,
             'urx' => $urx,
@@ -335,7 +347,7 @@ abstract class Box extends \Com\Tecnick\Pdf\Page\Mode
      *
      * @return PageBox Page box with ordered corners.
      */
-    protected function orderBoxCorners(array $box): array
+    public static function orderBoxCorners(array $box): array
     {
         if ($box['llx'] > $box['urx']) {
             [$box['llx'], $box['urx']] = [$box['urx'], $box['llx']];
@@ -351,12 +363,12 @@ abstract class Box extends \Com\Tecnick\Pdf\Page\Mode
     /**
      * Clamp a page box inside the given bounding box.
      *
-     * @param PageDataBox $box    Page box to clamp.
-     * @param PageDataBox $bounds Bounding box.
+     * @param PageBox $box    Page box to clamp.
+     * @param PageBox $bounds Bounding box.
      *
-     * @return PageDataBox Clamped page box.
+     * @return PageBox Clamped page box.
      */
-    protected function clampBox(array $box, array $bounds): array
+    public static function clampBox(array $box, array $bounds): array
     {
         $box['llx'] = \min(\max($box['llx'], $bounds['llx']), $bounds['urx']);
         $box['urx'] = \min(\max($box['urx'], $bounds['llx']), $bounds['urx']);
@@ -390,7 +402,9 @@ abstract class Box extends \Com\Tecnick\Pdf\Page\Mode
                 continue;
             }
 
-            $box[$type] = $this->clampBox($dims, $media);
+            $clamped = self::clampBox($dims, $media);
+            $clamped['bci'] = $dims['bci'];
+            $box[$type] = $clamped;
         }
 
         return $box;
@@ -452,7 +466,7 @@ abstract class Box extends \Com\Tecnick\Pdf\Page\Mode
                 throw new PageException('unknown page box type: ' . $type);
             }
 
-            $ordered = $this->orderBoxCorners([
+            $ordered = self::orderBoxCorners([
                 'llx' => $dims['llx'] ?? 0.0,
                 'lly' => $dims['lly'] ?? 0.0,
                 'urx' => $dims['urx'] ?? 0.0,

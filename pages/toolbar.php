@@ -71,8 +71,11 @@ if ('' !== $activeProfile && isset($profiles[$activeProfile]) && is_array($profi
 
 $notice = '';
 $error = '';
+$csrf = rex_csrf_token::factory('pdfout_toolbar');
 
-if (rex_post('toolbar-submit', 'bool')) {
+if (rex_post('toolbar-submit', 'bool') && !$csrf->isValid()) {
+    $error = rex_i18n::msg('csrf_token_invalid');
+} elseif (rex_post('toolbar-submit', 'bool')) {
     $preset = rex_post('toolbar_preset', 'string', 'balanced');
     if (!array_key_exists($preset, $presetDefinitions)) {
         $preset = 'balanced';
@@ -103,7 +106,7 @@ if (rex_post('toolbar-submit', 'bool')) {
             $profiles[$profileName] = $buildToolbarState($preset, $hiddenGroups);
             $addon->setConfig('toolbar_profiles', $profiles);
             $addon->setConfig('toolbar_active_profile', $profileName);
-            $notice = 'Profil „' . $profileName . '“ wurde gespeichert und aktiviert.';
+            $notice = 'Profil „' . rex_escape($profileName) . '“ wurde gespeichert und aktiviert.';
         }
     } elseif ('activate_profile' === $action) {
         $profileName = rex_post('toolbar_profile_selector', 'string', '');
@@ -112,7 +115,7 @@ if (rex_post('toolbar-submit', 'bool')) {
         } else {
             $addon->setConfig('toolbar_active_profile', $profileName);
             $currentState = $profiles[$profileName];
-            $notice = 'Profil „' . $profileName . '“ ist jetzt aktiv.';
+            $notice = 'Profil „' . rex_escape($profileName) . '“ ist jetzt aktiv.';
         }
     } elseif ('delete_profile' === $action) {
         $profileName = rex_post('toolbar_profile_selector', 'string', '');
@@ -125,7 +128,7 @@ if (rex_post('toolbar-submit', 'bool')) {
                 $addon->setConfig('toolbar_active_profile', '');
                 $activeProfile = '';
             }
-            $notice = 'Profil „' . $profileName . '“ wurde gelöscht.';
+            $notice = 'Profil „' . rex_escape($profileName) . '“ wurde gelöscht.';
         }
     } else {
         $addon->setConfig('toolbar_preset', $preset);
@@ -177,6 +180,7 @@ if ('' !== $error) {
 }
 
 $form = '<form id="pdfout-toolbar-form" action="' . rex_url::currentBackendPage() . '" method="post" data-viewer-base-url="' . rex_escape($viewerBaseUrl) . '" data-demo-pdf="' . rex_escape($demoPdf) . '" data-viewer-preview-url="' . rex_escape($viewerUrl) . '">';
+$form .= $csrf->getHiddenField();
 $form .= '<input type="hidden" name="toolbar-submit" value="1">';
 
 $select = new rex_select();

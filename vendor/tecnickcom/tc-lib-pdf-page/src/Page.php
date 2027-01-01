@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Page.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfPage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -26,7 +25,6 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
 /**
  * Com\Tecnick\Pdf\Page\Page
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfPage
  * @author    Nicola Asuni <info@tecnick.com>
@@ -40,6 +38,7 @@ use Com\Tecnick\Pdf\Page\Exception as PageException;
  * @phpstan-import-type RegionData from \Com\Tecnick\Pdf\Page\Box
  * @phpstan-import-type TransitionData from \Com\Tecnick\Pdf\Page\Box
  * @phpstan-import-type PageData from \Com\Tecnick\Pdf\Page\Box
+ * @phpstan-import-type PageLabelInput from \Com\Tecnick\Pdf\Page\Box
  *
  * @SuppressWarnings("PHPMD.TooManyPublicMethods")
  */
@@ -93,6 +92,33 @@ class Page extends \Com\Tecnick\Pdf\Page\Region
     public function enableSignatureApproval(bool $sigapp): static
     {
         $this->sigapp = $sigapp;
+        return $this;
+    }
+
+    /**
+     * Set the modification time of the pages added without one, including the pages
+     * added automatically by a page break.
+     *
+     * @param ?int $time UTC time in seconds, or null to use the current time.
+     */
+    public function setDefaultPageTime(?int $time): static
+    {
+        $this->deftime = $time === null ? null : \max(0, $time);
+        return $this;
+    }
+
+    /**
+     * Set the callback applied to the content of each page when the PDF pages are output.
+     *
+     * The callback receives the page content, with the PAGE_NUM and PAGE_TOT aliases
+     * already replaced, the page number in its group and the number of pages in the
+     * group, and returns the content to output.
+     *
+     * @param ?callable(string, int, int): string $resolver Callback, or null to remove it.
+     */
+    public function setPageNumberResolver(?callable $resolver): static
+    {
+        $this->pagenumresolver = $resolver === null ? null : $resolver(...);
         return $this;
     }
 
@@ -394,6 +420,31 @@ class Page extends \Com\Tecnick\Pdf\Page\Region
     }
 
     /**
+     * Set the label of a page, starting a label range that runs up to the next
+     * labelled page. An empty array removes the label.
+     *
+     * @param PageLabelInput $label Page label:
+     *     style  : numbering style: 'D' decimal (default), 'R' or 'r' roman, 'A' or 'a' letters,
+     *              '' no numeric part.
+     *     prefix : text before the number.
+     *     start  : number of the first page of the range, from 1 (default) to 2147483647;
+     *              a numeric string is accepted.
+     * @param int $pid Page index. Omit or set it to -1 for the current page.
+     *
+     * @throws PageException
+     */
+    public function setLabel(array $label, int $pid = -1): void
+    {
+        $pid = $this->sanitizePageID($pid);
+        if ($label === []) {
+            unset($this->page[$pid]['label']);
+            return;
+        }
+
+        $this->page[$pid]['label'] = $this->getPageLabel($label);
+    }
+
+    /**
      * Add page content.
      *
      * @param string $content Page content.
@@ -472,7 +523,7 @@ class Page extends \Com\Tecnick\Pdf\Page\Region
             return;
         }
 
-        $contentMark = $this->page[$pid]['content_mark'] ?? [0];
+        $contentMark = $this->page[$pid]['content_mark'] ?? [];
 
         $mark = (int) (\array_pop($contentMark) ?? 0);
         if ($contentMark === []) {
@@ -768,16 +819,23 @@ class Page extends \Com\Tecnick\Pdf\Page\Region
     }
 
     /**
-     * Replace page templates and numbers.
+     * Replace page templates and numbers, then apply the page number resolver, if any.
      *
      * @param PageData $data Page data.
      */
     protected function replacePageTemplates(array $data): string
     {
-        return \implode("\n", \str_replace(
+        $total = $this->group[$data['group']] ?? 0;
+        $content = \implode("\n", \str_replace(
             [self::PAGE_TOT, self::PAGE_NUM],
-            [(string) ($this->group[$data['group']] ?? 0), (string) $data['num']],
+            [(string) $total, (string) $data['num']],
             $data['content'],
         ));
+
+        if ($this->pagenumresolver === null) {
+            return $content;
+        }
+
+        return ($this->pagenumresolver)($content, $data['num'], $total);
     }
 }

@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * ImportanceNormalizer.php
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -18,12 +17,13 @@ declare(strict_types=1);
 
 namespace Com\Tecnick\Pdf\CSS;
 
+use Com\Tecnick\Pdf\AsciiPattern;
+
 /**
  * Com\Tecnick\Pdf\CSS\ImportanceNormalizer
  *
  * Propagates !important from a shorthand declaration to all of its longhands.
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -61,6 +61,12 @@ class ImportanceNormalizer
             'border-right-color',
             'border-bottom-color',
             'border-left-color',
+        ],
+        'border-radius' => [
+            'border-top-left-radius',
+            'border-top-right-radius',
+            'border-bottom-right-radius',
+            'border-bottom-left-radius',
         ],
         'margin' => [
             'margin-top',
@@ -162,9 +168,15 @@ class ImportanceNormalizer
             }
 
             $value = \trim(\substr($decl, $pos + 1));
-            $important = \preg_match('/!\s*important\s*$/i', $value) === 1;
+            $important = AsciiPattern::matchFolded('/![\t\n\x0B\f\r ]*important[\t\n\x0B\f\r ]*$/', $value) === 1;
             if ($important) {
-                $value = \trim(\preg_replace('/!\s*important\s*$/i', '', $value) ?? $value);
+                $value = \trim(
+                    AsciiPattern::replaceFolded(
+                        '/![\t\n\x0B\f\r ]*important[\t\n\x0B\f\r ]*$/',
+                        static fn(): string => '',
+                        $value,
+                    ) ?? $value,
+                );
             }
 
             $result[$name] = [

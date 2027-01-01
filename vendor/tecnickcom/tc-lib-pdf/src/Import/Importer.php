@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Importer.php
  *
- * @since     2026-05-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -28,7 +27,6 @@ use Com\Tecnick\Pdf\Encrypt\Encrypt as ObjEncrypt;
  * Orchestrates PDF import: loads source documents, resolves pages, clones resources,
  * builds Form XObjects, and registers them for deferred output via getOutImportedObjects().
  *
- * @since     2026-05-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -134,6 +132,11 @@ class Importer implements ImporterInterface
     private bool $requireEmbeddedFonts;
 
     /**
+     * True when plain imported content streams are compressed with FlateDecode.
+     */
+    private bool $compress;
+
+    /**
      * Conformance warnings raised while pages were imported.
      *
      * @var array<int, string>
@@ -151,6 +154,7 @@ class Importer implements ImporterInterface
      *                                       one is used when null.
      * @param bool                 $requireEmbeddedFonts True when the destination document requires
      *                                       every font to be embedded.
+     * @param bool                 $compress True to compress plain imported content streams.
      *
      * @throws \Com\Tecnick\Pdf\Encrypt\Exception
      */
@@ -161,6 +165,7 @@ class Importer implements ImporterInterface
         int $pdfa = 0,
         ?ObjEncrypt $encrypt = null,
         bool $requireEmbeddedFonts = false,
+        bool $compress = false,
     ) {
         // Bind by reference so importPage() writes directly into $pdf->xobjects.
 
@@ -170,6 +175,7 @@ class Importer implements ImporterInterface
         $this->pdfa = $pdfa;
         $this->encrypt = $encrypt ?? new ObjEncrypt();
         $this->requireEmbeddedFonts = $requireEmbeddedFonts;
+        $this->compress = $compress;
     }
 
     /**
@@ -226,18 +232,29 @@ class Importer implements ImporterInterface
     }
 
     /**
-     * Record a warning when a page declares /Contents but no content stream could be located.
+     * Record a warning when a page declares /Contents but no content stream could be located,
+     * or when some of its content streams could not be decoded and were left out.
      *
      * A stream that is present but empty is legal and is not reported. The page
-     * is imported as an empty Form XObject either way, so the condition is
-     * reported instead of thrown.
+     * is imported either way, so the condition is reported instead of thrown.
      *
      * @param array<string, mixed> $pageDict Effective page dictionary.
      * @param bool                 $found    True when at least one content stream was located.
+     * @param int                  $dropped  Number of content streams left out.
      * @param int                  $pageNum  1-based page number of the imported page.
      */
-    private function checkImportedContent(array $pageDict, bool $found, int $pageNum): void
+    private function checkImportedContent(array $pageDict, bool $found, int $dropped, int $pageNum): void
     {
+        if ($dropped > 0) {
+            $this->addWarning(
+                'The imported page '
+                . $pageNum
+                . ' has '
+                . $dropped
+                . ' content stream(s) that cannot be decoded: they are left out',
+            );
+        }
+
         if ($found || !isset($pageDict['Contents'])) {
             return;
         }
@@ -262,9 +279,32 @@ class Importer implements ImporterInterface
     }
 
     /**
+     * Return the bytes and the /Filter value of the Form XObject content stream.
+     * Plain content is compressed with FlateDecode when compression is enabled.
+     *
+     * @param string $bytes  Content stream bytes.
+     * @param string $filter Serialized /Filter value, empty for plain content.
+     *
+     * @return array{string, string} Bytes and /Filter value.
+     */
+    private function getFormContentStream(string $bytes, string $filter): array
+    {
+        if (!$this->compress || $filter !== '' || $bytes === '') {
+            return [$bytes, $filter];
+        }
+
+        $compressed = \gzcompress($bytes);
+        if ($compressed === false) {
+            return [$bytes, $filter];
+        }
+
+        return [$compressed, '/FlateDecode'];
+    }
+
+    /**
      * Register a source PDF file.
      *
-     * @param string               $path File path to a readable PDF.
+     * @param string               $path File path to a readable PDF inside allowedPaths.
      * @param array<string, mixed> $cfg  Optional parser configuration.
      *
      * @phpstan-param ParserOptions|array<string, mixed> $cfg
@@ -279,8 +319,10 @@ class Importer implements ImporterInterface
      */
     public function setImportSourceFile(string $path, array $cfg = []): string
     {
+        // A path outside the allowlist is reported as not found, so the error
+        // does not reveal whether it exists.
         $realPath = \realpath($path);
-        if ($realPath === false || !\is_readable($realPath)) {
+        if ($realPath === false || !$this->file->isAllowedFile($realPath) || !\is_readable($realPath)) {
             throw new ImportSourceNotFoundException('Source PDF file not found or not readable: ' . $path);
         }
 
@@ -408,6 +450,16 @@ class Importer implements ImporterInterface
         $this->checkImportedFonts($resolved['resources'], $src, $pageNum);
 
         $box = $this->selectBox($resolved, $useBox);
+        if ($box[2] <= $box[0] || $box[3] <= $box[1]) {
+            $box = $this->selectBox($resolved, 'MediaBox');
+            $this->addWarning(
+                'The /'
+                . $useBox
+                . ' of the imported page '
+                . $pageNum
+                . ' has no area inside the /MediaBox: the /MediaBox is used',
+            );
+        }
         $rotate = $respectRotation ? $resolved['rotate'] : 0;
         $map = $this->objectMaps[$sourceId] ?? null;
         if (!$map instanceof ObjectMap) {
@@ -427,7 +479,7 @@ class Importer implements ImporterInterface
         // Extract content stream.
         $contentStream = $cloner->getContentStream($resolved['dict'], $src);
         $this->pon = $cloner->getPon();
-        $this->checkImportedContent($resolved['dict'], $contentStream['found'], $pageNum);
+        $this->checkImportedContent($resolved['dict'], $contentStream['found'], $contentStream['dropped'], $pageNum);
 
         // Flush cloned auxiliary objects.
         $rawAuxObjects = $map->flush();
@@ -447,12 +499,15 @@ class Importer implements ImporterInterface
             $bboxH = $rawW;
         }
 
-        $matrix = $this->rotationMatrix($rotate, $rawW, $rawH);
-        $matrixStr = \implode(' ', $matrix);
+        $matrixStr = \implode(' ', \array_map(
+            static fn(float $val): string => \sprintf('%F', $val + 0.0),
+            $this->formMatrix($box, $rotate),
+        ));
 
         // Serialize the Form XObject: the content is filtered first and encrypted last.
-        $streamBytes = $this->encrypt->encryptString($contentStream['bytes'], $xobjNum);
-        $filterEntry = $contentStream['filter'] !== '' ? ' /Filter ' . $contentStream['filter'] : '';
+        [$streamBytes, $streamFilter] = $this->getFormContentStream($contentStream['bytes'], $contentStream['filter']);
+        $streamBytes = $this->encrypt->encryptString($streamBytes, $xobjNum);
+        $filterEntry = $streamFilter !== '' ? ' /Filter ' . $streamFilter : '';
         $groupEntry = $useGroup ? ' /Group << /Type /Group /S /Transparency >>' : '';
 
         $xobjOut = \sprintf(
@@ -676,29 +731,30 @@ class Importer implements ImporterInterface
     }
 
     /**
-     * Compute the CTM matrix for a given rotation angle (0/90/180/270).
+     * Compute the form matrix that maps the page box onto [0 0 W H], or onto
+     * [0 0 H W] for a quarter turn, rotated clockwise by the page rotation.
      *
-     * Rotation matrix
-     * 0:   [ 1  0  0  1  0  0]
-     * 90:  [ 0 -1  1  0  0  W]
-     * 180: [-1  0  0 -1  W  H]
-     * 270: [ 0  1 -1  0  H  0]
+     * Form matrix for the box [x0 y0 x1 y1], W = x1 - x0, H = y1 - y0
+     * 0:   [ 1  0  0  1  -x0     -y0   ]
+     * 90:  [ 0 -1  1  0  -y0     x0 + W]
+     * 180: [-1  0  0 -1  x0 + W  y0 + H]
+     * 270: [ 0  1 -1  0  y0 + H  -x0   ]
      *
-     * @param int   $rotate Page rotation in degrees.
-     * @param float $wid    Page width in points.
-     * @param float $hgt    Page height in points.
+     * @param array{0: float, 1: float, 2: float, 3: float} $box    Page box as [x0, y0, x1, y1] in points.
+     * @param int                                           $rotate Page rotation in degrees.
      *
-     * @return array<int, float> Six-element CTM array [a, b, c, d, e, f].
+     * @return array{0: float, 1: float, 2: float, 3: float, 4: float, 5: float} Matrix [a, b, c, d, e, f].
      */
-    private function rotationMatrix(int $rotate, float $wid, float $hgt): array
+    private function formMatrix(array $box, int $rotate): array
     {
+        [$xMin, $yMin, $xMax, $yMax] = $box;
         $normRotate = (($rotate % 360) + 360) % 360;
 
         return match ($normRotate) {
-            90 => [0.0, -1.0, 1.0, 0.0, 0.0, $wid],
-            180 => [-1.0, 0.0, 0.0, -1.0, $wid, $hgt],
-            270 => [0.0, 1.0, -1.0, 0.0, $hgt, 0.0],
-            default => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            90 => [0.0, -1.0, 1.0, 0.0, -$yMin, $xMax],
+            180 => [-1.0, 0.0, 0.0, -1.0, $xMax, $yMax],
+            270 => [0.0, 1.0, -1.0, 0.0, $yMax, -$xMin],
+            default => [1.0, 0.0, 0.0, 1.0, -$xMin, -$yMin],
         };
     }
 }

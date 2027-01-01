@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Buffer.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -24,7 +23,6 @@ use Com\Tecnick\Pdf\Font\Exception as FontException;
 /**
  * Com\Tecnick\Pdf\Font\Buffer
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFont
  * @author    Nicola Asuni <info@tecnick.com>
@@ -81,6 +79,13 @@ abstract class Buffer
     protected array $fontKeyCache = [];
 
     /**
+     * Requested style for each (font family, style) pair in $fontKeyCache.
+     *
+     * @var array<string, array<string, string>>
+     */
+    protected array $fontReqStyleCache = [];
+
+    /**
      * Array containing encoding differences
      *
      * @var array<int, string>
@@ -110,6 +115,22 @@ abstract class Buffer
      * @var array<string, string>
      */
     protected array $ctgtable = [];
+
+    /**
+     * Alias codes of each font key indexed by glyph index and text (see getAliasCode()).
+     *
+     * @var array<string, array<string, int>>
+     */
+    protected array $aliasIndex = [];
+
+    /**
+     * Glyph counts read from the font programs, indexed by font directory and file name.
+     *
+     * A program that gives no glyph count is stored as 0.
+     *
+     * @var array<string, int>
+     */
+    protected array $glyphCounts = [];
 
     /**
      * Initialize fonts buffer
@@ -145,6 +166,19 @@ abstract class Buffer
     public function isSubsetMode(): bool
     {
         return $this->subset;
+    }
+
+    /**
+     * Set the default subset mode.
+     *
+     * It applies to the fonts loaded afterwards with no explicit mode; the fonts already
+     * in the buffer keep their recorded mode.
+     *
+     * @param bool $subset If true, embed only the characters used by the document.
+     */
+    public function setSubsetMode(bool $subset): void
+    {
+        $this->subset = $subset;
     }
 
     /**
@@ -243,7 +277,7 @@ abstract class Buffer
         }
 
         $fileHelper = $this->fileHelper ?? new ObjFile(allowedPaths: FontPaths::buildAllowedPaths());
-        $content = $fileHelper->getLocalFileData($ctgfile);
+        $content = FontPaths::readFontFile($fileHelper, $ctgfile);
         if ($content === false) {
             throw new FontException('Unable to read font file: ' . $ctgfile);
         }
@@ -307,6 +341,227 @@ abstract class Buffer
     }
 
     /**
+     * Record a glyph used by the document and the text it was selected for, and return the
+     * character code that shows it.
+     *
+     * The glyph index is the code of the first text recorded for a glyph. Every other text
+     * shown with the same glyph gets an alias code that shows that glyph, so each code
+     * extracts its own text. Alias codes start at the glyph count of the font; with no
+     * glyph count, or when the 16-bit codes are exhausted, the glyph index is returned.
+     *
+     * A glyph that extracts as no character is recorded with Stack::addCurrentGlyph().
+     *
+     * @param string          $key  The font key
+     * @param int             $gid  The glyph index, in the 0..65535 range
+     * @param array<int, int> $text The Unicode codepoints the glyph was selected for
+     *
+     * @return int The character code.
+     *
+     * @throws FontException if the font is not loaded, the glyph index is out of range or
+     *                       the text is empty
+     */
+    public function addUsedGlyph(string $key, int $gid, array $text): int
+    {
+        if (!isset($this->font[$key])) {
+            throw new FontException('The font ' . $key . ' has not been loaded');
+        }
+
+        if ($gid < 0 || $gid > self::MAX_GID) {
+            throw new FontException('The glyph index ' . $gid . ' is outside the 0..65535 range');
+        }
+
+        $text = \array_values($text);
+        if ($text === []) {
+            throw new FontException('The text of the glyph ' . $gid . ' is empty');
+        }
+
+        return $this->recordUsedGlyph($key, $gid, $text);
+    }
+
+    /**
+     * Record a glyph used by the document with the text it extracts as, possibly empty,
+     * and return the character code that shows it (see addUsedGlyph()).
+     *
+     * @param string    $key  Key of a loaded font
+     * @param int       $gid  The glyph index, in the 0..65535 range
+     * @param list<int> $text The Unicode codepoints the glyph extracts as, or none
+     *
+     * @return int The character code.
+     */
+    protected function recordUsedGlyph(string $key, int $gid, array $text): int
+    {
+        if (!isset($this->font[$key]['usedgid'][$gid])) {
+            $this->setUsedCodeText($key, $gid, $text);
+            return $gid;
+        }
+
+        // a glyph index already taken as an alias code of another glyph is shown with an alias
+        if (!isset($this->font[$key]['usedalias'][$gid]) && $this->getUsedCodeText($key, $gid) === $text) {
+            return $gid;
+        }
+
+        $textkey = $gid . ':' . \implode(',', $text);
+        $code = $this->getAliasCode($key, $gid, $text, $textkey);
+        if ($code > 0) {
+            return $code;
+        }
+
+        $code = $this->getNextAliasCode($key);
+        if ($code < 1) {
+            return $gid;
+        }
+
+        $this->font[$key]['usedalias'][$code] = $gid;
+        $this->setUsedCodeText($key, $code, $text);
+        $this->aliasIndex[$key][$textkey] = $code;
+        return $code;
+    }
+
+    /**
+     * Returns the alias code recorded for a glyph and a text, or 0 when there is none.
+     *
+     * The index is rebuilt from 'usedalias' when it does not hold one entry per alias code,
+     * or when the code it holds no longer shows that glyph and text.
+     *
+     * @param string          $key     The font key
+     * @param int             $gid     The glyph index
+     * @param array<int, int> $text    The Unicode codepoints
+     * @param string          $textkey Index key: "gid:codepoint,codepoint,...".
+     */
+    protected function getAliasCode(string $key, int $gid, array $text, string $textkey): int
+    {
+        $index = $this->aliasIndex[$key] ?? [];
+        $code = \count($index) === \count($this->font[$key]['usedalias']) ? $index[$textkey] ?? 0 : -1;
+        if ($code === 0 || $code > 0 && $this->isAliasOf($key, $code, $gid, $text)) {
+            return $code;
+        }
+
+        $index = [];
+        foreach ($this->font[$key]['usedalias'] as $alias => $aliasgid) {
+            $index[$aliasgid . ':' . \implode(',', $this->getUsedCodeText($key, $alias))] = $alias;
+        }
+
+        $this->aliasIndex[$key] = $index;
+        return $index[$textkey] ?? 0;
+    }
+
+    /**
+     * Returns true when the code is an alias code of the glyph with the given text.
+     *
+     * @param string          $key  The font key
+     * @param int             $code Character code
+     * @param int             $gid  The glyph index
+     * @param array<int, int> $text The Unicode codepoints
+     */
+    protected function isAliasOf(string $key, int $code, int $gid, array $text): bool
+    {
+        return ($this->font[$key]['usedalias'][$code] ?? -1) === $gid && $this->getUsedCodeText($key, $code) === $text;
+    }
+
+    /**
+     * Returns the next free alias code of a font, or 0 when there is none.
+     *
+     * Alias codes are given in order from the glyph count of the font, and skip the codes
+     * already recorded.
+     *
+     * @param string $key The font key
+     */
+    protected function getNextAliasCode(string $key): int
+    {
+        $base = $this->getAliasBase($key);
+        if ($base < 1) {
+            return 0;
+        }
+
+        $code = $base + \count($this->font[$key]['usedalias']);
+        while ($code <= self::MAX_GID && isset($this->font[$key]['usedgid'][$code])) {
+            ++$code;
+        }
+
+        return $code <= self::MAX_GID ? $code : 0;
+    }
+
+    /**
+     * Returns the first alias code of a font: its glyph count, or 0 when it is not known.
+     *
+     * A glyph count outside the 1..65535 range is read from the font program.
+     *
+     * @param string $key The font key
+     */
+    protected function getAliasBase(string $key): int
+    {
+        $num = $this->font[$key]['numGlyphs'];
+        if ($num >= 1 && $num <= self::MAX_GID) {
+            return $num;
+        }
+
+        $num = $this->readGlyphCount($this->font[$key]);
+        $this->font[$key]['numGlyphs'] = $num;
+        return $num;
+    }
+
+    /**
+     * Returns the glyph count read from the program of a font, or 0 when it cannot be read.
+     *
+     * Each program file is read once, also when it gives no glyph count.
+     *
+     * @param TFontData $font Font data.
+     */
+    protected function readGlyphCount(array $font): int
+    {
+        $cachekey = $font['dir'] . '|' . $font['file'];
+        if (isset($this->glyphCounts[$cachekey])) {
+            return $this->glyphCounts[$cachekey];
+        }
+
+        $num = 0;
+        $file = FontPaths::findFontFile($font['dir'], $font['file']);
+        if ($file !== '') {
+            $fileHelper = $this->fileHelper ?? new ObjFile(allowedPaths: FontPaths::buildAllowedPaths());
+            $num = GlyphCount::readFile(
+                FontPaths::getFileHelper($fileHelper, $file) ?? $fileHelper,
+                $file,
+                \str_ends_with($font['file'], '.z'),
+                $font['length1'] + $font['length2'],
+            );
+        }
+
+        $this->glyphCounts[$cachekey] = $num;
+        return $num;
+    }
+
+    /**
+     * Returns the codepoints recorded for a character code of a GID encoded font.
+     *
+     * @param string $key  The font key
+     * @param int    $code A recorded character code
+     *
+     * @return array<int, int>
+     */
+    protected function getUsedCodeText(string $key, int $code): array
+    {
+        return $this->font[$key]['usedseq'][$code] ?? [$this->font[$key]['usedgid'][$code] ?? 0];
+    }
+
+    /**
+     * Record the codepoints of a character code of a GID encoded font.
+     *
+     * 'usedgid' holds the first codepoint of every code (0 for an empty text), 'usedseq'
+     * the full text of the codes shown for no codepoint or for more than one.
+     *
+     * @param string          $key  The font key
+     * @param int             $code Character code
+     * @param array<int, int> $text Codepoints
+     */
+    protected function setUsedCodeText(string $key, int $code, array $text): void
+    {
+        $this->font[$key]['usedgid'][$code] = $text[0] ?? 0;
+        if (\count($text) !== 1) {
+            $this->font[$key]['usedseq'][$code] = $text;
+        }
+    }
+
+    /**
      * Add a new font to the fonts buffer
      *
      * The definition file (and the font file itself when embedding) must be present either in the current directory
@@ -327,7 +582,8 @@ abstract class Buffer
      *                       By default, the name is built from the family and style, in lower case with no spaces.
      * @param ?bool  $subset If true, embed only the characters used by the document.
      *                       Valid only for TrueTypeUnicode fonts.
-     *                       Set to null to use the default value.
+     *                       Set to null to use the default value for a new font,
+     *                       or to keep the mode of a font already in the buffer.
      *                       Subsetting is computational and memory intensive.
      *
      * @return string Font key
@@ -357,6 +613,8 @@ abstract class Buffer
      * @param string $style  Font style (see add()).
      * @param string $ifile  The font definition file (or empty for autodetect).
      * @param ?bool  $subset If true, embed only the characters used by the document.
+     *                       Set to null to use the default value for a new font,
+     *                       or to keep the mode of a font already in the buffer.
      *
      * @return array{key: string, style: string, fakestyle: string} Font key, requested
      *                                                             style, and the part of
@@ -373,28 +631,34 @@ abstract class Buffer
         string $ifile = '',
         ?bool $subset = null,
     ): array {
-        if ($subset === null) {
-            $subset = $this->subset;
-        }
-
-        $fobj = new Font($font, $style, $ifile, $subset, $this->unicode, $this->pdfa, true, $this->fileHelper);
-        $reqstyle = $fobj->getFontData()['style'];
-
         // the font key depends only on (family, style, unicode, pdfa), so an already
         // resolved key is reused when the definition file is autodetected
-        if ($ifile === '' && isset($this->fontKeyCache[$font][$style])) {
+        if ($ifile === '' && isset($this->fontKeyCache[$font][$style], $this->fontReqStyleCache[$font][$style])) {
             $cachedKey = $this->fontKeyCache[$font][$style];
             if (isset($this->font[$cachedKey])) {
                 $this->aggregateSubset($cachedKey, $subset);
-                return $this->getStyledFont($cachedKey, $reqstyle);
+                return $this->getStyledFont($cachedKey, $this->fontReqStyleCache[$font][$style]);
             }
         }
+
+        $fobj = new Font(
+            $font,
+            $style,
+            $ifile,
+            $subset ?? $this->subset,
+            $this->unicode,
+            $this->pdfa,
+            true,
+            $this->fileHelper,
+        );
+        $reqstyle = $fobj->getFontData()['style'];
 
         $key = $fobj->getFontkey();
         if (isset($this->font[$key])) {
             $this->aggregateSubset($key, $subset);
             if ($ifile === '') {
                 $this->fontKeyCache[$font][$style] = $key;
+                $this->fontReqStyleCache[$font][$style] = $reqstyle;
             }
 
             return $this->getStyledFont($key, $reqstyle);
@@ -407,6 +671,7 @@ abstract class Buffer
         $key = $fdata['key'];
         if ($ifile === '') {
             $this->fontKeyCache[$font][$style] = $key;
+            $this->fontReqStyleCache[$font][$style] = $reqstyle;
         }
 
         if (isset($this->font[$key])) {
@@ -454,13 +719,18 @@ abstract class Buffer
     /**
      * Record the subsetting mode requested for a font that is already in the buffer.
      *
-     * The font is subset only when every request for it asked for a subset.
+     * The font is subset only when every request that states a mode asked for a subset.
+     * A request that states no mode keeps the recorded one.
      *
      * @param string $key    Font key.
-     * @param bool   $subset True if this request asked for a subset.
+     * @param ?bool  $subset True if this request asked for a subset, null if it stated no mode.
      */
-    protected function aggregateSubset(string $key, bool $subset): void
+    protected function aggregateSubset(string $key, ?bool $subset): void
     {
+        if ($subset === null) {
+            return;
+        }
+
         $this->font[$key]['subset'] = $this->font[$key]['subset'] && $subset;
     }
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * AsciiEightFive.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFilter
  * @author    Nicola Asuni <info@tecnick.com>
@@ -26,7 +25,6 @@ use Com\Tecnick\Pdf\Filter\Exception as PPException;
  * ASCII85Decode filter (PDF 32000-1:2008 §7.4.3).
  * Decodes data written in the ASCII base-85 representation.
  *
- * @since     2011-05-23
  * @category  Library
  * @package   PdfFilter
  * @author    Nicola Asuni <info@tecnick.com>
@@ -72,7 +70,7 @@ class AsciiEightFive implements \Com\Tecnick\Pdf\Filter\Type\Template
     private function normalizeInput(string $data): string
     {
         // all white-space characters shall be ignored (PDF 32000-1:2008 Table 1 also lists NUL)
-        $data = \preg_replace('/[\x00\s]+/', '', $data);
+        $data = \preg_replace('/[\x00\t\n\x0B\f\r ]+/', '', $data);
         if ($data === null) {
             throw new PPException('invalid code: white-space removal failed');
         }

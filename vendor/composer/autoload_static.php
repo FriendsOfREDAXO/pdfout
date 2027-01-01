@@ -12,24 +12,24 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
     );
 
     public static $prefixLengthsPsr4 = array (
-        'S' =>
+        'S' => 
         array (
             'Svg\\' => 4,
             'Sabberworm\\CSS\\' => 15,
         ),
-        'M' =>
+        'M' => 
         array (
             'Masterminds\\' => 12,
         ),
-        'F' =>
+        'F' => 
         array (
             'FontLib\\' => 8,
         ),
-        'D' =>
+        'D' => 
         array (
             'Dompdf\\' => 7,
         ),
-        'C' =>
+        'C' => 
         array (
             'Com\\Tecnick\\Unicode\\Data\\' => 25,
             'Com\\Tecnick\\Unicode\\' => 20,
@@ -49,79 +49,79 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
     );
 
     public static $prefixDirsPsr4 = array (
-        'Svg\\' =>
+        'Svg\\' => 
         array (
             0 => __DIR__ . '/..' . '/dompdf/php-svg-lib/src/Svg',
         ),
-        'Sabberworm\\CSS\\' =>
+        'Sabberworm\\CSS\\' => 
         array (
             0 => __DIR__ . '/..' . '/sabberworm/php-css-parser/src',
         ),
-        'Masterminds\\' =>
+        'Masterminds\\' => 
         array (
             0 => __DIR__ . '/..' . '/masterminds/html5/src',
         ),
-        'FontLib\\' =>
+        'FontLib\\' => 
         array (
             0 => __DIR__ . '/..' . '/dompdf/php-font-lib/src/FontLib',
         ),
-        'Dompdf\\' =>
+        'Dompdf\\' => 
         array (
             0 => __DIR__ . '/..' . '/dompdf/dompdf/src',
         ),
-        'Com\\Tecnick\\Unicode\\Data\\' =>
+        'Com\\Tecnick\\Unicode\\Data\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src',
         ),
-        'Com\\Tecnick\\Unicode\\' =>
+        'Com\\Tecnick\\Unicode\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode/src',
         ),
-        'Com\\Tecnick\\Pdf\\Sign\\' =>
+        'Com\\Tecnick\\Pdf\\Sign\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-sign/src',
         ),
-        'Com\\Tecnick\\Pdf\\Parser\\' =>
+        'Com\\Tecnick\\Pdf\\Parser\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-parser/src',
         ),
-        'Com\\Tecnick\\Pdf\\Page\\' =>
+        'Com\\Tecnick\\Pdf\\Page\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-page/src',
         ),
-        'Com\\Tecnick\\Pdf\\Image\\' =>
+        'Com\\Tecnick\\Pdf\\Image\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src',
         ),
-        'Com\\Tecnick\\Pdf\\Graph\\' =>
+        'Com\\Tecnick\\Pdf\\Graph\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-graph/src',
         ),
-        'Com\\Tecnick\\Pdf\\Font\\' =>
+        'Com\\Tecnick\\Pdf\\Font\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src',
         ),
-        'Com\\Tecnick\\Pdf\\Filter\\' =>
+        'Com\\Tecnick\\Pdf\\Filter\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-filter/src',
         ),
-        'Com\\Tecnick\\Pdf\\Encrypt\\' =>
+        'Com\\Tecnick\\Pdf\\Encrypt\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-encrypt/src',
         ),
-        'Com\\Tecnick\\Pdf\\' =>
+        'Com\\Tecnick\\Pdf\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src',
         ),
-        'Com\\Tecnick\\File\\' =>
+        'Com\\Tecnick\\File\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-file/src',
         ),
-        'Com\\Tecnick\\Color\\' =>
+        'Com\\Tecnick\\Color\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-color/src',
         ),
-        'Com\\Tecnick\\Barcode\\' =>
+        'Com\\Tecnick\\Barcode\\' => 
         array (
             0 => __DIR__ . '/..' . '/tecnickcom/tc-lib-barcode/src',
         ),
@@ -287,6 +287,7 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\File\\Exception' => __DIR__ . '/..' . '/tecnickcom/tc-lib-file/src/Exception.php',
         'Com\\Tecnick\\File\\File' => __DIR__ . '/..' . '/tecnickcom/tc-lib-file/src/File.php',
         'Com\\Tecnick\\Pdf\\AFRelationship' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/AFRelationship.php',
+        'Com\\Tecnick\\Pdf\\AsciiPattern' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/AsciiPattern.php',
         'Com\\Tecnick\\Pdf\\Base' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Base.php',
         'Com\\Tecnick\\Pdf\\CSS' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/CSS.php',
         'Com\\Tecnick\\Pdf\\CSS\\CascadeContext' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/CSS/CascadeContext.php',
@@ -341,6 +342,8 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\Font\\FontPaths' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/FontPaths.php',
         'Com\\Tecnick\\Pdf\\Font\\FontSubsetCacheInterface' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/FontSubsetCacheInterface.php',
         'Com\\Tecnick\\Pdf\\Font\\FontType' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/FontType.php',
+        'Com\\Tecnick\\Pdf\\Font\\GlyphCount' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/GlyphCount.php',
+        'Com\\Tecnick\\Pdf\\Font\\GlyphMetrics' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/GlyphMetrics.php',
         'Com\\Tecnick\\Pdf\\Font\\Import' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Import.php',
         'Com\\Tecnick\\Pdf\\Font\\Import\\Core' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Import/Core.php',
         'Com\\Tecnick\\Pdf\\Font\\Import\\ProcessorInterface' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Import/ProcessorInterface.php',
@@ -350,6 +353,7 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\Font\\OutFont' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/OutFont.php',
         'Com\\Tecnick\\Pdf\\Font\\OutUtil' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/OutUtil.php',
         'Com\\Tecnick\\Pdf\\Font\\Output' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Output.php',
+        'Com\\Tecnick\\Pdf\\Font\\SfntStream' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/SfntStream.php',
         'Com\\Tecnick\\Pdf\\Font\\Stack' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Stack.php',
         'Com\\Tecnick\\Pdf\\Font\\Subset' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/Subset.php',
         'Com\\Tecnick\\Pdf\\Font\\UniToCid' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-font/src/UniToCid.php',
@@ -364,6 +368,32 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\Graph\\Style' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-graph/src/Style.php',
         'Com\\Tecnick\\Pdf\\Graph\\Transform' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-graph/src/Transform.php',
         'Com\\Tecnick\\Pdf\\HTML' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Attributes' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Attributes.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Block' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Block.php',
+        'Com\\Tecnick\\Pdf\\HTML\\BorderPaint' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/BorderPaint.php',
+        'Com\\Tecnick\\Pdf\\HTML\\BoxRadius' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/BoxRadius.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Dom' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Dom.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Estimate' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Estimate.php',
+        'Com\\Tecnick\\Pdf\\HTML\\FontText' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/FontText.php',
+        'Com\\Tecnick\\Pdf\\HTML\\FormImage' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/FormImage.php',
+        'Com\\Tecnick\\Pdf\\HTML\\InlineBlockRow' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/InlineBlockRow.php',
+        'Com\\Tecnick\\Pdf\\HTML\\InlineBox' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/InlineBox.php',
+        'Com\\Tecnick\\Pdf\\HTML\\InlineMetrics' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/InlineMetrics.php',
+        'Com\\Tecnick\\Pdf\\HTML\\ListMarker' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/ListMarker.php',
+        'Com\\Tecnick\\Pdf\\HTML\\PageFlow' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/PageFlow.php',
+        'Com\\Tecnick\\Pdf\\HTML\\PseudoContent' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/PseudoContent.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Render' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Render.php',
+        'Com\\Tecnick\\Pdf\\HTML\\RtlInline' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/RtlInline.php',
+        'Com\\Tecnick\\Pdf\\HTML\\Selector' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/Selector.php',
+        'Com\\Tecnick\\Pdf\\HTML\\StyleBox' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/StyleBox.php',
+        'Com\\Tecnick\\Pdf\\HTML\\StyleText' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/StyleText.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TableBorder' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TableBorder.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TableLayout' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TableLayout.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TableStyle' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TableStyle.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TagClose' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TagClose.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TagOpen' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TagOpen.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TcpdfTag' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TcpdfTag.php',
+        'Com\\Tecnick\\Pdf\\HTML\\TextRender' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HTML/TextRender.php',
         'Com\\Tecnick\\Pdf\\HybridConformance' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HybridConformance.php',
         'Com\\Tecnick\\Pdf\\HybridProfile' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/HybridProfile.php',
         'Com\\Tecnick\\Pdf\\Image\\Exception' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Exception.php',
@@ -373,6 +403,12 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\Image\\Import\\Jpeg' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Import/Jpeg.php',
         'Com\\Tecnick\\Pdf\\Image\\Import\\Png' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Import/Png.php',
         'Com\\Tecnick\\Pdf\\Image\\Output' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Output.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\AlphaMap' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/AlphaMap.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\BackendInterface' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/BackendInterface.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\GdBackend' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/GdBackend.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\ImagickBackend' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/ImagickBackend.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\PaletteSplit' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/PaletteSplit.php',
+        'Com\\Tecnick\\Pdf\\Image\\Split\\PhpBackend' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-image/src/Split/PhpBackend.php',
         'Com\\Tecnick\\Pdf\\Import\\DictParser' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Import/DictParser.php',
         'Com\\Tecnick\\Pdf\\Import\\FontInspector' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Import/FontInspector.php',
         'Com\\Tecnick\\Pdf\\Import\\ImportCorruptedSourceException' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Import/ImportCorruptedSourceException.php',
@@ -393,6 +429,15 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\JavaScript' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/JavaScript.php',
         'Com\\Tecnick\\Pdf\\MetaInfo' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/MetaInfo.php',
         'Com\\Tecnick\\Pdf\\Output' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output.php',
+        'Com\\Tecnick\\Pdf\\Output\\Annotation' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Annotation.php',
+        'Com\\Tecnick\\Pdf\\Output\\AnnotationSubtype' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/AnnotationSubtype.php',
+        'Com\\Tecnick\\Pdf\\Output\\Catalog' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Catalog.php',
+        'Com\\Tecnick\\Pdf\\Output\\Conformance' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Conformance.php',
+        'Com\\Tecnick\\Pdf\\Output\\Document' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Document.php',
+        'Com\\Tecnick\\Pdf\\Output\\LongTermValidation' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/LongTermValidation.php',
+        'Com\\Tecnick\\Pdf\\Output\\Resources' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Resources.php',
+        'Com\\Tecnick\\Pdf\\Output\\Signing' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/Signing.php',
+        'Com\\Tecnick\\Pdf\\Output\\StructTree' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Output/StructTree.php',
         'Com\\Tecnick\\Pdf\\Page\\Box' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-page/src/Box.php',
         'Com\\Tecnick\\Pdf\\Page\\Exception' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-page/src/Exception.php',
         'Com\\Tecnick\\Pdf\\Page\\Format' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-page/src/Format.php',
@@ -415,6 +460,22 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Pdf\\PdfColor' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/PdfColor.php',
         'Com\\Tecnick\\Pdf\\PdfConformance' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/PdfConformance.php',
         'Com\\Tecnick\\Pdf\\SVG' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG.php',
+        'Com\\Tecnick\\Pdf\\SVG\\ClipMask' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/ClipMask.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Defs' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Defs.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Document' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Document.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Marker' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Marker.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Paint' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Paint.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Path' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Path.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Shape' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Shape.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Style' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Style.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Tags' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Tags.php',
+        'Com\\Tecnick\\Pdf\\SVG\\TextContent' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/TextContent.php',
+        'Com\\Tecnick\\Pdf\\SVG\\TextPath' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/TextPath.php',
+        'Com\\Tecnick\\Pdf\\SVG\\Transform' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/SVG/Transform.php',
+        'Com\\Tecnick\\Pdf\\Shaping\\ClusterUnit' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Shaping/ClusterUnit.php',
+        'Com\\Tecnick\\Pdf\\Shaping\\ShapedContent' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Shaping/ShapedContent.php',
+        'Com\\Tecnick\\Pdf\\Shaping\\ShapedGlyph' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Shaping/ShapedGlyph.php',
+        'Com\\Tecnick\\Pdf\\Shaping\\ShapedRun' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf/src/Shaping/ShapedRun.php',
         'Com\\Tecnick\\Pdf\\Sign\\Cms\\Asn1' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-sign/src/Cms/Asn1.php',
         'Com\\Tecnick\\Pdf\\Sign\\Cms\\Builder' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-sign/src/Cms/Builder.php',
         'Com\\Tecnick\\Pdf\\Sign\\Cms\\Certificate' => __DIR__ . '/..' . '/tecnickcom/tc-lib-pdf-sign/src/Cms/Certificate.php',
@@ -474,6 +535,7 @@ class ComposerStaticInitecd446c0d55531961cf4f51c51253933
         'Com\\Tecnick\\Unicode\\Data\\Hangul' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode/src/Data/Hangul.php',
         'Com\\Tecnick\\Unicode\\Data\\Identity' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src/Identity.php',
         'Com\\Tecnick\\Unicode\\Data\\Latin' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src/Latin.php',
+        'Com\\Tecnick\\Unicode\\Data\\LineBreak' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src/LineBreak.php',
         'Com\\Tecnick\\Unicode\\Data\\Mirror' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src/Mirror.php',
         'Com\\Tecnick\\Unicode\\Data\\Pattern' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode-data/src/Pattern.php',
         'Com\\Tecnick\\Unicode\\Data\\ScriptRanges' => __DIR__ . '/..' . '/tecnickcom/tc-lib-unicode/src/Data/ScriptRanges.php',

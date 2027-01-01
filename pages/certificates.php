@@ -3,6 +3,8 @@
  * PDFOut Zertifikatsverwaltung
  */
 
+use FriendsOfRedaxo\PdfOut\Certificate;
+
 $addon = rex_addon::get('pdfout');
 
 // Zertifikate-Verzeichnis sicherstellen
@@ -14,48 +16,78 @@ if (!is_dir($certificatesDir)) {
 // Verarbeitung der Formulardaten
 $message = '';
 $error = '';
+$csrf = rex_csrf_token::factory('pdfout_certificates');
+
+/**
+ * Nur Dateinamen vorhandener Zertifikate im Zertifikate-Ordner zulassen (keine Pfade).
+ */
+$resolveCertificate = static function (string $filename) use ($certificatesDir): ?string {
+    if (1 !== preg_match('/^[A-Za-z0-9_-]+\.p12$/', $filename)) {
+        return null;
+    }
+    $path = $certificatesDir . $filename;
+    return is_file($path) ? $path : null;
+};
+
+$actions = ['upload-certificate', 'generate-test-certificate', 'delete-certificate', 'save-demo-certificate', 'set-default', 'generate-default-certificate'];
+$requestedAction = null;
+foreach ($actions as $action) {
+    if (rex_post($action, 'bool')) {
+        $requestedAction = $action;
+        break;
+    }
+}
+
+if (null !== $requestedAction && !$csrf->isValid()) {
+    $error = rex_i18n::msg('csrf_token_invalid');
+    $requestedAction = null;
+}
 
 // Zertifikat hochladen
-if (rex_post('upload-certificate', 'bool')) {
+if ('upload-certificate' === $requestedAction) {
     try {
         if (isset($_FILES['certificate_file']) && $_FILES['certificate_file']['error'] === UPLOAD_ERR_OK) {
             $uploadedFile = $_FILES['certificate_file'];
             $allowedExtensions = ['p12', 'pfx'];
             $maxFileSize = 5 * 1024 * 1024; // 5MB
-            
+
             // Dateiname und Extension prüfen
-            $originalName = $uploadedFile['name'];
+            $originalName = (string) $uploadedFile['name'];
             $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-            
-            if (!in_array($extension, $allowedExtensions)) {
+
+            if (!in_array($extension, $allowedExtensions, true)) {
                 $error = 'Nur .p12 und .pfx Dateien sind erlaubt.';
             } elseif ($uploadedFile['size'] > $maxFileSize) {
                 $error = 'Datei ist zu groß. Maximum: 5MB.';
             } else {
                 $filename = rex_post('certificate_name', 'string', '');
-                if (empty($filename)) {
+                if ('' === $filename) {
                     $filename = pathinfo($originalName, PATHINFO_FILENAME);
                 }
-                
+
                 // Sauberen Dateinamen erstellen
-                $filename = preg_replace('/[^a-zA-Z0-9_-]/', '_', $filename);
+                $filename = (string) preg_replace('/[^a-zA-Z0-9_-]/', '_', $filename);
+                if ('' === trim($filename, '_')) {
+                    $filename = 'certificate_' . date('Ymd_His');
+                }
                 $targetFile = $certificatesDir . $filename . '.p12';
-                
-                // Datei verschieben
-                if (move_uploaded_file($uploadedFile['tmp_name'], $targetFile)) {
+
+                if (file_exists($targetFile)) {
+                    $error = 'Ein Zertifikat mit diesem Namen existiert bereits.';
+                } elseif (move_uploaded_file($uploadedFile['tmp_name'], $targetFile)) {
                     // Zertifikat validieren
                     $password = rex_post('certificate_password', 'string', '');
-                    if (!empty($password) && function_exists('openssl_pkcs12_read')) {
-                        $certData = file_get_contents($targetFile);
+                    if ('' !== $password && function_exists('openssl_pkcs12_read')) {
+                        $certData = (string) file_get_contents($targetFile);
                         $certs = [];
                         if (openssl_pkcs12_read($certData, $certs, $password)) {
-                            $message = 'Zertifikat "' . $filename . '" wurde erfolgreich hochgeladen und validiert.';
+                            $message = 'Zertifikat "' . rex_escape($filename) . '" wurde erfolgreich hochgeladen und validiert.';
                         } else {
                             unlink($targetFile);
                             $error = 'Zertifikat konnte nicht validiert werden. Bitte überprüfen Sie das Passwort.';
                         }
                     } else {
-                        $message = 'Zertifikat "' . $filename . '" wurde hochgeladen. Bitte testen Sie es mit dem korrekten Passwort.';
+                        $message = 'Zertifikat "' . rex_escape($filename) . '" wurde hochgeladen. Bitte testen Sie es mit dem korrekten Passwort.';
                     }
                 } else {
                     $error = 'Fehler beim Speichern des Zertifikats.';
@@ -65,195 +97,101 @@ if (rex_post('upload-certificate', 'bool')) {
             $error = 'Keine Datei hochgeladen oder Upload-Fehler.';
         }
     } catch (Exception $e) {
-        $error = 'Fehler beim Hochladen des Zertifikats: ' . $e->getMessage();
+        $error = 'Fehler beim Hochladen des Zertifikats: ' . rex_escape($e->getMessage());
     }
 }
 
 // Test-Zertifikat generieren
-if (rex_post('generate-test-certificate', 'bool')) {
-    try {
-        $certName = rex_post('test_cert_name', 'string', 'test_certificate');
-        $certName = preg_replace('/[^a-zA-Z0-9_-]/', '_', $certName);
-        $certPath = $certificatesDir . $certName . '.p12';
-        
-        // Prüfen ob bereits existiert
-        if (file_exists($certPath)) {
-            $error = 'Ein Zertifikat mit diesem Namen existiert bereits.';
-        } else {
-            // OpenSSL-Befehle für Zertifikatserstellung
-            $privateKeyFile = $certificatesDir . 'temp_private_' . uniqid() . '.key';
-            $certFile = $certificatesDir . 'temp_cert_' . uniqid() . '.crt';
-            $password = rex_post('test_cert_password', 'string', 'redaxo123');
-            
-            // Zertifikatsdaten
-            $commonName = rex_post('test_cert_cn', 'string', 'REDAXO Test Certificate');
-            $organization = rex_post('test_cert_org', 'string', 'REDAXO CMS');
-            $email = rex_post('test_cert_email', 'string', 'test@redaxo.local');
-            
-            // 1. Private Key erstellen
-            $privateKeyCmd = sprintf(
-                'openssl genrsa -out %s 2048 2>/dev/null',
-                escapeshellarg($privateKeyFile)
+if ('generate-test-certificate' === $requestedAction) {
+    $certName = rex_post('test_cert_name', 'string', 'test_certificate');
+    $certName = (string) preg_replace('/[^a-zA-Z0-9_-]/', '_', $certName);
+    if ('' === trim($certName, '_')) {
+        $certName = 'test_certificate';
+    }
+    $certPath = $certificatesDir . $certName . '.p12';
+    $password = rex_post('test_cert_password', 'string', 'redaxo123');
+
+    if (file_exists($certPath)) {
+        $error = 'Ein Zertifikat mit diesem Namen existiert bereits.';
+    } else {
+        try {
+            Certificate::createSelfSigned(
+                $certPath,
+                $password,
+                rex_post('test_cert_cn', 'string', 'REDAXO Test Certificate'),
+                rex_post('test_cert_org', 'string', 'REDAXO CMS'),
+                rex_post('test_cert_email', 'string', 'test@redaxo.local'),
             );
-            
-            // 2. Zertifikat erstellen
-            $certCmd = sprintf(
-                'openssl req -new -x509 -key %s -out %s -days 365 -subj "/C=DE/ST=Test/L=Test/O=%s/OU=PDFOut/CN=%s/emailAddress=%s" 2>/dev/null',
-                escapeshellarg($privateKeyFile),
-                escapeshellarg($certFile),
-                escapeshellarg($organization),
-                escapeshellarg($commonName),
-                escapeshellarg($email)
-            );
-            
-            // 3. P12 erstellen
-            $p12Cmd = sprintf(
-                'openssl pkcs12 -export -out %s -inkey %s -in %s -password pass:%s 2>/dev/null',
-                escapeshellarg($certPath),
-                escapeshellarg($privateKeyFile),
-                escapeshellarg($certFile),
-                $password
-            );
-            
-            // Befehle ausführen
-            exec($privateKeyCmd, $output1, $return1);
-            if ($return1 === 0) {
-                exec($certCmd, $output2, $return2);
-                if ($return2 === 0) {
-                    exec($p12Cmd, $output3, $return3);
-                    if ($return3 === 0) {
-                        $message = 'Test-Zertifikat "' . $certName . '" wurde erfolgreich generiert.<br>Passwort: ' . $password;
-                    } else {
-                        $error = 'Fehler beim Erstellen der P12-Datei.';
-                    }
-                } else {
-                    $error = 'Fehler beim Erstellen des Zertifikats.';
-                }
-            } else {
-                $error = 'Fehler beim Erstellen des Private Keys.';
-            }
-            
-            // Temporäre Dateien löschen
-            if (file_exists($privateKeyFile)) unlink($privateKeyFile);
-            if (file_exists($certFile)) unlink($certFile);
+            $message = 'Test-Zertifikat "' . rex_escape($certName) . '" wurde erfolgreich generiert.<br>Passwort: ' . rex_escape($password);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            $error = 'Fehler beim Generieren des Test-Zertifikats: ' . rex_escape($e->getMessage());
         }
-        
-    } catch (Exception $e) {
-        $error = 'Fehler beim Generieren des Test-Zertifikats: ' . $e->getMessage();
     }
 }
 
 // Zertifikat löschen
-if (rex_post('delete-certificate', 'bool')) {
-    $certToDelete = rex_post('certificate_to_delete', 'string', '');
-    if (!empty($certToDelete)) {
-        $certPath = $certificatesDir . $certToDelete;
-        if (file_exists($certPath) && unlink($certPath)) {
-            $message = 'Zertifikat wurde erfolgreich gelöscht.';
-        } else {
-            $error = 'Fehler beim Löschen des Zertifikats.';
-        }
+if ('delete-certificate' === $requestedAction) {
+    $certPath = $resolveCertificate(rex_post('certificate_to_delete', 'string', ''));
+    if (null !== $certPath && unlink($certPath)) {
+        $message = 'Zertifikat wurde erfolgreich gelöscht.';
+    } else {
+        $error = 'Fehler beim Löschen des Zertifikats.';
     }
 }
 
 // Demo-Zertifikat-Auswahl speichern
-if (rex_post('save-demo-certificate', 'bool')) {
+if ('save-demo-certificate' === $requestedAction) {
     $demoCertificate = rex_post('demo_certificate', 'string', '');
     $demoCertificatePassword = rex_post('demo_certificate_password', 'string', '');
-    
-    // In AddOn-Konfiguration speichern (einzeln, um bestehende Config nicht zu überschreiben)
-    $addon->setConfig('demo_certificate', $demoCertificate);
-    $addon->setConfig('demo_certificate_password', $demoCertificatePassword);
-    
-    $message = 'Demo-Zertifikat-Auswahl wurde gespeichert.';
+
+    if ('' !== $demoCertificate && null === $resolveCertificate($demoCertificate)) {
+        $error = 'Das gewählte Zertifikat wurde nicht gefunden.';
+    } else {
+        // In AddOn-Konfiguration speichern (einzeln, um bestehende Config nicht zu überschreiben)
+        $addon->setConfig('demo_certificate', $demoCertificate);
+        $addon->setConfig('demo_certificate_password', $demoCertificatePassword);
+
+        $message = 'Demo-Zertifikat-Auswahl wurde gespeichert.';
+    }
 }
 
 // Als Standard-Zertifikat festlegen
-if (rex_post('set-default', 'bool')) {
-    $certToSetDefault = rex_post('certificate_to_set_default', 'string', '');
-    if (!empty($certToSetDefault)) {
-        $sourcePath = $certificatesDir . $certToSetDefault;
-        $defaultPath = $certificatesDir . 'default.p12';
-        
-        if (file_exists($sourcePath)) {
-            if (copy($sourcePath, $defaultPath)) {
-                $message = 'Zertifikat wurde als Standard festgelegt.';
-            } else {
-                $error = 'Fehler beim Festlegen als Standard-Zertifikat.';
-            }
-        }
+if ('set-default' === $requestedAction) {
+    $sourcePath = $resolveCertificate(rex_post('certificate_to_set_default', 'string', ''));
+    if (null === $sourcePath) {
+        $error = 'Das gewählte Zertifikat wurde nicht gefunden.';
+    } elseif (copy($sourcePath, $certificatesDir . 'default.p12')) {
+        $message = 'Zertifikat wurde als Standard festgelegt.';
+    } else {
+        $error = 'Fehler beim Festlegen als Standard-Zertifikat.';
     }
 }
 
 // Standard-Zertifikat generieren (für Demo-Zwecke)
-if (rex_post('generate-default-certificate', 'bool')) {
-    try {
-        $defaultPath = $certificatesDir . 'default.p12';
-        
-        // Überschreiben bestätigen
-        if (file_exists($defaultPath) && !rex_post('confirm_overwrite', 'bool')) {
-            $error = 'Standard-Zertifikat existiert bereits. Bestätigen Sie das Überschreiben.';
-        } else {
-            // OpenSSL-Befehle für Standard-Zertifikatserstellung
-            $privateKeyFile = $certificatesDir . 'temp_default_private_' . uniqid() . '.key';
-            $certFile = $certificatesDir . 'temp_default_cert_' . uniqid() . '.crt';
-            $password = 'redaxo123';
-            
-            // Standard-Zertifikatsdaten
-            $commonName = 'REDAXO PDFOut Standard Certificate';
-            $organization = 'REDAXO CMS';
-            $email = 'pdfout@redaxo.local';
-            
-            // 1. Private Key erstellen
-            $privateKeyCmd = sprintf(
-                'openssl genrsa -out %s 2048 2>/dev/null',
-                escapeshellarg($privateKeyFile)
-            );
-            
-            // 2. Zertifikat erstellen
-            $certCmd = sprintf(
-                'openssl req -new -x509 -key %s -out %s -days 365 -subj "/C=DE/ST=Demo/L=Demo/O=%s/OU=PDFOut/CN=%s/emailAddress=%s" 2>/dev/null',
-                escapeshellarg($privateKeyFile),
-                escapeshellarg($certFile),
-                escapeshellarg($organization),
-                escapeshellarg($commonName),
-                escapeshellarg($email)
-            );
-            
-            // 3. P12 erstellen
-            $p12Cmd = sprintf(
-                'openssl pkcs12 -export -out %s -inkey %s -in %s -password pass:%s 2>/dev/null',
-                escapeshellarg($defaultPath),
-                escapeshellarg($privateKeyFile),
-                escapeshellarg($certFile),
-                $password
-            );
-            
-            // Befehle ausführen
-            exec($privateKeyCmd, $output1, $return1);
-            if ($return1 === 0) {
-                exec($certCmd, $output2, $return2);
-                if ($return2 === 0) {
-                    exec($p12Cmd, $output3, $return3);
-                    if ($return3 === 0) {
-                        $message = 'Standard-Zertifikat wurde erfolgreich generiert.<br>Passwort: ' . $password;
-                    } else {
-                        $error = 'Fehler beim Erstellen der Standard-P12-Datei.';
-                    }
-                } else {
-                    $error = 'Fehler beim Erstellen des Standard-Zertifikats.';
-                }
-            } else {
-                $error = 'Fehler beim Erstellen des Standard-Private-Keys.';
+if ('generate-default-certificate' === $requestedAction) {
+    $defaultPath = $certificatesDir . 'default.p12';
+
+    // Überschreiben bestätigen
+    if (file_exists($defaultPath) && !rex_post('confirm_overwrite', 'bool')) {
+        $error = 'Standard-Zertifikat existiert bereits. Bestätigen Sie das Überschreiben.';
+    } else {
+        $password = 'redaxo123';
+        $tempPath = $certificatesDir . 'temp_default_' . bin2hex(random_bytes(8)) . '.tmp';
+        try {
+            Certificate::createSelfSigned($tempPath, $password, 'REDAXO PDFOut Standard Certificate', 'REDAXO CMS', 'pdfout@redaxo.local', 365, 'Demo');
+            if (!rename($tempPath, $defaultPath)) {
+                throw new RuntimeException('Datei konnte nicht gespeichert werden.');
             }
-            
-            // Temporäre Dateien löschen
-            if (file_exists($privateKeyFile)) unlink($privateKeyFile);
-            if (file_exists($certFile)) unlink($certFile);
+            // Passwort des Standard-Zertifikats übernehmen, damit Signieren und Demos sofort funktionieren
+            $addon->setConfig('default_certificate_password', $password);
+            $message = 'Standard-Zertifikat wurde erfolgreich generiert.<br>Passwort: ' . $password;
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            $error = 'Fehler beim Generieren des Standard-Zertifikats: ' . rex_escape($e->getMessage());
+        } finally {
+            if (is_file($tempPath)) {
+                unlink($tempPath);
+            }
         }
-        
-    } catch (Exception $e) {
-        $error = 'Fehler beim Generieren des Standard-Zertifikats: ' . $e->getMessage();
     }
 }
 
@@ -312,6 +250,7 @@ if (is_dir($certificatesDir)) {
 // Zertifikat-Upload-Formular
 $uploadForm = '
 <form action="' . rex_url::currentBackendPage() . '" method="post" enctype="multipart/form-data">
+    ' . $csrf->getHiddenField() . '
     <div class="row">
         <div class="col-md-6">
             <div class="form-group">
@@ -354,7 +293,7 @@ echo $fragment->parse('core/page/section.php');
 
 // Test-Zertifikat generieren
 $testCertForm = '
-<form action="' . rex_url::currentBackendPage() . '" method="post">
+<form action="' . rex_url::currentBackendPage() . '" method="post">' . $csrf->getHiddenField() . '
     <div class="row">
         <div class="col-md-3">
             <div class="form-group">
@@ -422,7 +361,7 @@ $defaultCertForm = '
         '<span class="text-warning"><i class="fa fa-exclamation-triangle"></i> Nicht vorhanden</span>') . '</p>
 </div>
 
-<form action="' . rex_url::currentBackendPage() . '" method="post">
+<form action="' . rex_url::currentBackendPage() . '" method="post">' . $csrf->getHiddenField() . '
     <div class="row">
         <div class="col-md-8">
             <p><strong>Automatische Generierung:</strong> Erstellt ein Standard-Zertifikat namens "default.p12" mit dem Passwort "redaxo123".</p>';
@@ -464,7 +403,7 @@ if (!empty($certificates)) {
         <p>Legen Sie fest, welches Zertifikat standardmäßig für die Signatur-Demos verwendet werden soll.</p>
     </div>
     
-    <form action="' . rex_url::currentBackendPage() . '" method="post">
+    <form action="' . rex_url::currentBackendPage() . '" method="post">' . $csrf->getHiddenField() . '
         <div class="row">
             <div class="col-md-6">
                 <div class="form-group">
@@ -566,7 +505,7 @@ if (!empty($certificates)) {
         // Aktionen
         $actions = '<div class="btn-group">';
         if (!$cert['is_default']) {
-            $actions .= '<form method="post" style="display:inline;">
+            $actions .= '<form action="' . rex_url::currentBackendPage() . '" method="post" style="display:inline;">' . $csrf->getHiddenField() . '
                 <input type="hidden" name="certificate_to_set_default" value="' . rex_escape($filename) . '">
                 <button type="submit" name="set-default" value="1" class="btn btn-xs btn-success" title="Als Standard festlegen">
                     <i class="fa fa-star"></i>
@@ -574,7 +513,7 @@ if (!empty($certificates)) {
             </form>';
         }
         
-        $actions .= '<form method="post" style="display:inline;">
+        $actions .= '<form action="' . rex_url::currentBackendPage() . '" method="post" style="display:inline;">' . $csrf->getHiddenField() . '
             <input type="hidden" name="certificate_to_delete" value="' . rex_escape($filename) . '">
             <button type="submit" name="delete-certificate" value="1" class="btn btn-xs btn-danger" 
                     onclick="return confirm(\'Zertifikat wirklich löschen?\')" title="Löschen">
@@ -704,20 +643,6 @@ $systemInfo = '<div class="row">
                     '<span class="text-danger"><i class="fa fa-times"></i> Nicht verfügbar</span>') . '</td>
             </tr>
             <tr>
-                <td><strong>OpenSSL (System):</strong></td>
-                <td>';
-
-// System OpenSSL prüfen
-$opensslCheck = shell_exec('which openssl 2>/dev/null');
-if ($opensslCheck) {
-    $systemInfo .= '<span class="text-success"><i class="fa fa-check"></i> Verfügbar</span>';
-} else {
-    $systemInfo .= '<span class="text-warning"><i class="fa fa-exclamation-triangle"></i> Nicht gefunden</span>';
-}
-
-$systemInfo .= '</td>
-            </tr>
-            <tr>
                 <td><strong>Schreibrechte:</strong></td>
                 <td>' . (is_writable($certificatesDir) ? 
                     '<span class="text-success"><i class="fa fa-check"></i> Data-Ordner beschreibbar</span>' : 
@@ -735,7 +660,7 @@ $systemInfo .= '</td>
             <ul class="mb-0">
                 <li><strong>Passwörter:</strong> Werden nicht in der Datenbank gespeichert</li>
                 <li><strong>Zertifikate:</strong> Sicher im data/addons/pdfout/certificates/ Ordner</li>
-                <li><strong>Berechtigungen:</strong> Nur Administrator können Zertifikate verwalten</li>
+                <li><strong>Berechtigungen:</strong> Nur Benutzer mit dem Recht <code>pdfout[certificates]</code> können Zertifikate verwalten</li>
                 <li><strong>Test-Zertifikate:</strong> Nur für Entwicklung verwenden</li>
                 <li><strong>Produktive Zertifikate:</strong> Von vertrauenswürdigen CAs beziehen</li>
             </ul>

@@ -5,7 +5,6 @@ declare(strict_types=1);
 /**
  * Base.php
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -41,7 +40,6 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *
  * Output PDF data
  *
- * @since     2002-08-03
  * @category  Library
  * @package   Pdf
  * @author    Nicola Asuni <info@tecnick.com>
@@ -166,6 +164,7 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *    annots?: int[],
  *    attr?: array<string, string>,
  *    bbox?: TFourFloat,
+ *    lang?: string,
  *    refpid?: int,
  *    required?: bool,
  * }
@@ -271,6 +270,7 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *
  * @phpstan-type TAnnotLink array{
  *        'subtype': string,
+ *        'contents'?: string,
  *        'a'?: TAnnotActionDict,
  *        'dest'?: string|array<mixed>,
  *        'h'?: string,
@@ -515,6 +515,26 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *
  * @phpstan-type TAnnotOpts TAnnotOptsA|TAnnotOptsB|TAnnotOptsC|TAnnotOptsD|TAnnotOptsE
  *
+ * Widget text encrypted at output time with the annotation object number: the /MK
+ * string bytes ('mk': CA, RC and AC) and the button action ('action').
+ *
+ * @phpstan-type TAnnotDeferred array{
+ *        'mk'?: array<string, string>,
+ *        'action'?: string|array<array-key, mixed>,
+ *    }
+ *
+ * Extra annotation entries: the part of the appearance shown in the annotation
+ * rectangle ('apbox': x, y, width and height in user units, origin at the bottom-left
+ * corner of the appearance, written as the appearance /BBox), the deferred widget
+ * text ('deferred') and the template annotation an annotation was placed from
+ * ('src', the same for every copy of it).
+ *
+ * @phpstan-type TAnnotExtra array{
+ *        'apbox'?: array{0: float, 1: float, 2: float, 3: float},
+ *        'deferred'?: TAnnotDeferred,
+ *        'src'?: string,
+ *    }
+ *
  * @phpstan-type TAnnot array{
  *        'n': int,
  *        'x': float,
@@ -523,6 +543,9 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *        'h': float,
  *        'txt': string,
  *        'opt': TAnnotOpts,
+ *        'apbox'?: array{0: float, 1: float, 2: float, 3: float},
+ *        'deferred'?: TAnnotDeferred,
+ *        'src'?: string,
  *    }
  *
  * @phpstan-type TGTransparency array{
@@ -551,6 +574,8 @@ use Com\Tecnick\Unicode\Convert as ObjUniConvert;
  *         'h': float,
  *         'pheight': float,
  *         'gheight': float,
+ *         'doctpl'?: bool,
+ *         'dests'?: array<string, array{'x': float, 'y': float}>,
  *     }
  *
  * @phpstan-type TPatternObject array{
@@ -716,7 +741,7 @@ abstract class Base
     /**
      * TCPDF version.
      */
-    protected string $version = '8.78.2';
+    protected string $version = '8.94.0';
 
     /**
      * Encrypt object.
@@ -915,15 +940,6 @@ abstract class Base
      * @var bool
      */
     protected bool $rtl = false;
-
-    /**
-     * Boolean flag to set temporary document language direction.
-     *    False = LTR = Left-To-Right.
-     *    True = RTL = Right-To-Left.
-     *
-     * @var bool
-     */
-    protected bool $tmprtl = false;
 
     /**
      * Document ID (32 hexadecimal digits), used for the trailer /ID array and the XMP
@@ -1355,7 +1371,8 @@ abstract class Base
     protected array $svgmasks = [];
 
     /**
-     * Stack of Unit bounding boxes [x, y, w, h] in user units.
+     * Last Unit bounding box [x, y, w, h] in user units, under a key that increases
+     * with each new box.
      *
      * @var TStackUnitBBox
      */
@@ -1367,7 +1384,8 @@ abstract class Base
     ]];
 
     /**
-     * Stack of Text bounding boxes [x, y, w, h] in user units.
+     * Last Text bounding box [x, y, w, h] in user units, under a key that increases
+     * with each new box.
      *
      * @var TStackTextBBox
      */
@@ -1379,7 +1397,8 @@ abstract class Base
     ]];
 
     /**
-     * Stack of Cell bounding boxes [x, y, w, h] in user units.
+     * Last Cell bounding box [x, y, w, h] in user units, under a key that increases
+     * with each new box.
      *
      * @var TStackCellBBox
      */
@@ -1634,16 +1653,6 @@ abstract class Base
     }
 
     /**
-     * Force temporary RTL language direction.
-     *
-     * @param string $mode 'L' = 'LTR' = Left-To-Right; 'R' = 'RTL' = Right-To-Left.
-     */
-    protected function setTmpRTL(string $mode): void
-    {
-        $this->tmprtl = $mode !== '' && \strtoupper($mode[0]) === 'R';
-    }
-
-    /**
      * Returns the default array of allowed file paths.
      *
      * @return array<string>
@@ -1679,12 +1688,12 @@ abstract class Base
             $candidatePaths[] = $vendorSiblings;
         }
 
-        if ($includeSystemTemp) {
-            \array_unshift($candidatePaths, \sys_get_temp_dir());
+        if (\defined('K_PATH_FONTS') && \is_string(\constant('K_PATH_FONTS'))) {
+            $this->appendResolvedAllowedPath($allowedPaths, \constant('K_PATH_FONTS'), true);
         }
 
-        if (\defined('K_PATH_FONTS') && \is_string(\constant('K_PATH_FONTS'))) {
-            $this->appendResolvedAllowedPath($allowedPaths, \constant('K_PATH_FONTS'));
+        if ($includeSystemTemp) {
+            $this->appendResolvedAllowedPath($allowedPaths, $this->systemTempDir(), true);
         }
 
         foreach ($candidatePaths as $candidatePath) {
@@ -1709,6 +1718,65 @@ abstract class Base
         }
 
         return \dirname($srcDir, 2);
+    }
+
+    /**
+     * Decode an RFC 2397 data URI: data:[<mediatype>][;parameter]*[;base64],<data>.
+     *
+     * The media type defaults to text/plain and its parameters are ignored. The data is
+     * percent-decoded, then base64-decoded with ASCII whitespace ignored when the URI
+     * carries the base64 flag.
+     *
+     * @return array{mime: string, data: string}|null The lowercase media type and the
+     *         decoded bytes, or null when the source is not a data URI or holds no data.
+     */
+    protected function decodeDataUri(string $src): ?array
+    {
+        $matches = [];
+        if (AsciiPattern::matchFolded('/^data:([^,]*),(.*)$/s', \trim($src), $matches) !== 1) {
+            return null;
+        }
+
+        $params = \explode(';', $matches[1] ?? '');
+        $mime = \strtolower(\trim($params[0]));
+        $base64 = false;
+        foreach (\array_slice($params, 1) as $param) {
+            $base64 = $base64 || \strtolower(\trim($param)) === 'base64';
+        }
+
+        $data = \rawurldecode($matches[2] ?? '');
+        if ($base64) {
+            $data = \base64_decode(\preg_replace('/[\t\n\f\r ]+/', '', $data) ?? '', true);
+            if ($data === false) {
+                return null;
+            }
+        }
+
+        if ($data === '') {
+            return null;
+        }
+
+        return ['mime' => $mime === '' ? 'text/plain' : $mime, 'data' => $data];
+    }
+
+    /**
+     * Return true when the bytes are an SVG document: after an optional UTF-8 BOM,
+     * whitespace, XML declaration, processing instructions, comments and DOCTYPE, the
+     * root element is svg, with or without a namespace prefix.
+     */
+    protected function isSvgImageData(string $data): bool
+    {
+        if (\str_starts_with($data, "\xEF\xBB\xBF")) {
+            $data = \substr($data, 3);
+        }
+
+        // the prolog is read from the head of the document only
+        return (
+            AsciiPattern::matchFolded(
+                '/^(?:[\t\n\x0B\f\r ]++|<\?.*?\?>|<!--.*?-->|<!doctype[^>\[]*(?:\[.*?\])?[\t\n\x0B\f\r ]*>)*<(?:[a-z_][0-9a-z_.\-]*:)?svg[\t\n\x0B\f\r \/>]/s',
+                \substr($data, 0, 65_536),
+            ) === 1
+        );
     }
 
     /**
@@ -1750,12 +1818,27 @@ abstract class Base
     }
 
     /**
+     * Return the system directory for temporary files.
+     */
+    protected function systemTempDir(): string
+    {
+        return \sys_get_temp_dir();
+    }
+
+    /**
      * Resolve a candidate path and append it when it maps to a non-empty local path.
+     *
+     * With $keepLiteral, the candidate is also appended as given when it differs
+     * from its canonical form (symlinked or short-name directories), so that
+     * paths built from it pass the literal allowlist check.
      *
      * @param array<string> $allowedPaths
      */
-    protected function appendResolvedAllowedPath(array &$allowedPaths, mixed $candidatePath): void
-    {
+    protected function appendResolvedAllowedPath(
+        array &$allowedPaths,
+        mixed $candidatePath,
+        bool $keepLiteral = false,
+    ): void {
         if (!\is_string($candidatePath) || $candidatePath === '') {
             return;
         }
@@ -1766,16 +1849,11 @@ abstract class Base
         }
 
         $allowedPaths[] = $realPath;
-    }
 
-    /**
-     * Return the current temporary RTL status.
-     *
-     * @return bool
-     */
-    protected function isRTL(): bool
-    {
-        return $this->rtl || $this->tmprtl;
+        $literal = \rtrim($candidatePath, '/\\');
+        if ($keepLiteral && $literal !== '' && $literal !== $realPath) {
+            $allowedPaths[] = $literal;
+        }
     }
 
     /**
@@ -1881,6 +1959,23 @@ abstract class Base
     }
 
     /**
+     * Return the string with each invalid UTF-8 sequence replaced by U+FFFD.
+     */
+    protected function getValidUtf8(string $str): string
+    {
+        if (\mb_check_encoding($str, 'UTF-8')) {
+            return $str;
+        }
+
+        $substitute = \mb_substitute_character();
+        \mb_substitute_character(0xfffd);
+        $converted = \mb_convert_encoding($str, 'UTF-8', 'UTF-8');
+        \mb_substitute_character($substitute);
+
+        return \is_string($converted) ? $converted : '';
+    }
+
+    /**
      * Return true when the active conformance mode forbids optional content.
      *
      * ISO 19005-1 is based on PDF 1.4, which has no optional content: clause 6.1.13
@@ -1908,13 +2003,14 @@ abstract class Base
      * Return true when the active conformance mode forbids a reference to the
      * .notdef glyph, which no Unicode value maps to.
      *
-     * Required by the PDF/A conformance levels A and U (ISO 19005-1 clause 6.3.8,
-     * ISO 19005-2 and ISO 19005-3 clauses 6.2.11.7.2 and 6.2.11.8) and by PDF/UA
-     * (ISO 14289-1 clauses 7.21.7 and 7.21.8). The B levels accept it.
+     * Required by every PDF/A-2 and PDF/A-3 level (ISO 19005-2 and ISO 19005-3 clause
+     * 6.2.11.8), by the PDF/A conformance levels A and U (ISO 19005-1 clause 6.3.8,
+     * ISO 19005-2 and ISO 19005-3 clause 6.2.11.7.2) and by PDF/UA (ISO 14289-1 clauses
+     * 7.21.7 and 7.21.8). PDF/A-1b accepts it.
      */
     protected function forbidsUnmappedGlyphs(): bool
     {
-        if ($this->pdfuaMode !== '') {
+        if ($this->pdfuaMode !== '' || $this->pdfa >= 2) {
             return true;
         }
 
@@ -2027,6 +2123,19 @@ abstract class Base
         }
 
         $this->pdfver = $version;
+        return $this;
+    }
+
+    /**
+     * Set the Flate compression level of the PNG image streams encoded by the image
+     * layer: re-encoded and resized images, and the plain image and soft mask of an
+     * image with an alpha channel. Applies to the images imported afterwards.
+     *
+     * @param int $level Compression level, from 0 (none) to 9 (smallest output, default).
+     */
+    public function setImageFlateLevel(int $level): static
+    {
+        $this->image->setFlateLevel($level);
         return $this;
     }
 
@@ -2202,6 +2311,32 @@ abstract class Base
             imageCache: $this->imageCacheAdapter(),
             notransparency: $notransparency,
         );
+    }
+
+    /**
+     * Returns a bounding box list holding only the given box, under the key that
+     * follows the last key of the current list.
+     *
+     * @param array<int, TBBox> $list Current bounding box list.
+     * @param TBBox             $box  New bounding box.
+     *
+     * @return array<int, TBBox>
+     */
+    protected function getNextBBoxList(array $list, array $box): array
+    {
+        $last = \array_key_last($list);
+
+        return [($last ?? -1) + 1 => $box];
+    }
+
+    /**
+     * Add the bounding box of a drawn cell to the cell bounding box list.
+     *
+     * @param TBBox $box Cell bounding box in user units.
+     */
+    protected function pushCellBBox(array $box): void
+    {
+        $this->cellbbox = $this->getNextBBoxList($this->cellbbox, $box);
     }
 
     /**
